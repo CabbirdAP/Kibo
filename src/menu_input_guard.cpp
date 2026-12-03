@@ -296,18 +296,22 @@ void CapturePlayer() {
 }
 void Restore() {
     Internal own;
-    // Restore the game's latest request, preserving pre-existing cutscene/UI gates.
-    if (state.force_saved.load()) { ForceValue(state.desired_force.load()); state.force_saved.store(false); }
-    RestorePlayer();
+    // 每一项独立兜底：任何一步失败都不能中断其余还原，更不能不还原
+    // “输入禁用/光标锁”这两个会直接把玩家锁死的状态。
+    if (state.force_saved.load()) {
+        try { ForceValue(state.desired_force.load()); } catch (...) {}
+        state.force_saved.store(false);
+    }
+    try { RestorePlayer(); } catch (...) {}
     if (state.lock_saved.load()) {
-        state.set_lock(state.desired_lock.load());
+        try { state.set_lock(state.desired_lock.load()); } catch (...) {}
         state.lock_saved.store(false);
     }
     if (state.visible_saved.load()) {
-        state.set_visible(state.desired_visible.load());
+        try { state.set_visible(state.desired_visible.load()); } catch (...) {}
         state.visible_saved.store(false);
     }
-    if (state.applied.load()) state.reset_axes();
+    if (state.applied.load()) { try { state.reset_axes(); } catch (...) {} }
     state.applied.store(false, std::memory_order_release);
 }
 }
@@ -322,7 +326,21 @@ bool Tick(const Il2cpp& api, bool blocked, std::string& error) {
     try {
         if (state.stopping) { error = "Menu input cleanup is pending"; return false; }
         // Closed menus need no managed discovery or state changes.
-        if (!blocked) { if (state.applied.load() || state.force_saved.load() || state.lock_saved.load() || state.visible_saved.load() || state.player_saved.load()) Restore(); return true; }
+        if (!blocked) {
+            if (state.applied.load() || state.force_saved.load() || state.lock_saved.load() || state.visible_saved.load() || state.player_saved.load()) {
+                try { Restore(); }
+                catch (...) {
+                    // 兜底：恢复失败也必须放行游戏输入，否则菜单一关就把玩家锁死。
+                    state.applied.store(false, std::memory_order_release);
+                    state.force_saved.store(false);
+                    state.lock_saved.store(false);
+                    state.visible_saved.store(false);
+                    state.player_saved.store(false);
+                    error = "Menu input restore failed; released without restoring cursor state";
+                }
+            }
+            return true;
+        }
         if (!state.bindings) Resolve(api);
         if (!state.installed) Install();
         for (auto& slot : state.slots) Require(slot.hook.Healthy(), slot.hook.CoverageError());

@@ -23,7 +23,7 @@ static_assert(sizeof(Vec2)==8 && sizeof(Vec3)==12 && sizeof(Matrix)==64);
 Il2cpp* api{};
 using Root=std::unique_ptr<ManagedRoot>;
 bool ready{}, map_enabled{}, close_map{true}, requires_info{}, exploration_hold{};
-std::string init_error, last_error;
+std::string init_error, last_error, layout_warning;
 struct Bindings {
     const void *shown{}, *page{}, *close{}, *camera{}, *screen_width{}, *screen_height{}, *screen_local{};
     const void *proxy{}, *world_id{}, *area_id{}, *area_data{}, *area_height{}, *local_to_world{};
@@ -57,7 +57,11 @@ Root Hold(ManagedObject* value, bool pin=false) {
     return root;
 }
 void* Class(std::string_view ns,std::string_view name) {
-    auto* value=api->FindClass(ns,name);if(!value)Fail("Missing map class: "+std::string(ns)+"."+std::string(name));return value;
+    if(auto* value=api->FindClass(ns,name))return value;
+    // 某些客户端把 Unity 内建值类型放在别的命名空间/已裁剪的转发程序集里，
+    // 这里按“唯一简单名”回退；仍有歧义时保持失败，避免拿错类型。
+    if(auto* value=api->FindClassUnique(name))return value;
+    Fail("Missing map class: "+std::string(ns)+"."+std::string(name));
 }
 const void* Method(void* klass,std::string_view name,std::initializer_list<std::string_view> args,std::string_view result,bool is_static=false) {
     auto* value=api->FindMethod(klass,name,{args.begin(),args.size()},result,is_static);
@@ -230,6 +234,7 @@ Vec2 CursorPoint() {
     if(!GetCursorPos(&cursor)||!ScreenToClient(window,&cursor)||!GetClientRect(window,&rect))Fail("Cannot read map cursor position");
     const auto width=rect.right-rect.left,height=rect.bottom-rect.top;
     if(width<=0||height<=0||cursor.x<0||cursor.y<0||cursor.x>width||cursor.y>height)Fail("Cursor is outside the game client");
+    if(!b.screen_width||!b.screen_height)Fail("大地图光标传送不可用（UnityEngine.Screen 未绑定），请改用坐标或采集传送");
     const auto screen_width=Value<int>(Invoke(b.screen_width)),screen_height=Value<int>(Invoke(b.screen_height));
     if(screen_width<=0||screen_height<=0)Fail("Unity screen size is unavailable");
     return {static_cast<float>(cursor.x)*screen_width/width,static_cast<float>(height-cursor.y)*screen_height/height};
@@ -246,6 +251,7 @@ void MapAction() {
     Root camera;
     try {if(auto* value=Invoke(b.camera))camera=Hold(value);}
     catch(const std::exception&) { /* Overlay maps accept a null camera, as in 0x70370. */ }
+    if(!b.screen_local)Fail("地图光标传送不可用（RectTransformUtility 未绑定），请改用坐标或采集传送");
     Vec2 cursor=CursorPoint(),local{};
     if(!Value<bool>(Invoke(b.screen_local,nullptr,{rect->Get(),&cursor,camera?camera->Get():nullptr,&local})))Fail("Cannot project cursor onto map");
     Vec3 destination{};bool projected=false;
@@ -283,9 +289,15 @@ bool Initialize(Il2cpp& bridge,std::string& error) {
     api=&bridge;ready=false;error.clear();
     try {
         RequireGame();
-        Layout(Class("UnityEngine","Vector2"),8,{"x","y"});
-        Layout(Class("UnityEngine","Vector3"),12,{"x","y","z"});
-        Layout(Class("UnityEngine","Matrix4x4"),64,{"m00","m10","m20","m30","m01","m11","m21","m31","m02","m12","m22","m32","m03","m13","m23","m33"});
+        // Unity 内建值类型的布局自检：只做校验，失败不应连累贴地传送。
+        const auto check_layout=[&](const char* space,const char* name,std::size_t size,
+                                    std::initializer_list<std::string_view> fields) {
+            try {Layout(Class(space,name),size,fields);}
+            catch(const std::exception& e) {if(layout_warning.empty())layout_warning=e.what();}
+        };
+        check_layout("UnityEngine","Vector2",8,{"x","y"});
+        check_layout("UnityEngine","Vector3",12,{"x","y","z"});
+        check_layout("UnityEngine","Matrix4x4",64,{"m00","m10","m20","m30","m01","m11","m21","m31","m02","m12","m22","m32","m03","m13","m23","m33"});
         auto* ui=Class("Azur.Gameplay.UI","UIManager");
         b.shown=Method(ui,"IsPageShowed",{"System.String"},"System.Boolean",true);
         b.page=Method(ui,"GetPage",{"System.String"},"Azur.Gameplay.UI.Page",true);
@@ -299,9 +311,18 @@ bool Initialize(Il2cpp& bridge,std::string& error) {
         const std::string_view local_args[]{"UnityEngine.Vector3"};
         b.local_to_world=api->FindMethod(data,"LocalToWorld",local_args,"UnityEngine.Vector3",false);
         b.camera=Method(Class("Lens.Framework.Managers","CameraManager"),"get_uiCamera",{},"UnityEngine.Camera",true);
-        auto* screen=Class("UnityEngine","Screen");
-        b.screen_width=Method(screen,"get_width",{},"System.Int32",true);b.screen_height=Method(screen,"get_height",{},"System.Int32",true);
-        b.screen_local=Method(Class("UnityEngine","RectTransformUtility"),"ScreenPointToLocalPointInRectangle",{"UnityEngine.RectTransform","UnityEngine.Vector2","UnityEngine.Camera","UnityEngine.Vector2&"},"System.Boolean",true);
+        // UnityEngine.Screen 只被「大地图光标传送」用到；某些客户端里这类
+        // 引擎类型取不到，不应连累贴地传送，因此单独降级。
+        try {
+            auto* screen=Class("UnityEngine","Screen");
+            b.screen_width=Method(screen,"get_width",{},"System.Int32",true);
+            b.screen_height=Method(screen,"get_height",{},"System.Int32",true);
+        } catch(const std::exception& e) {
+            b.screen_width=b.screen_height=nullptr;
+            if(layout_warning.empty())layout_warning=e.what();
+        }
+        try {b.screen_local=Method(Class("UnityEngine","RectTransformUtility"),"ScreenPointToLocalPointInRectangle",{"UnityEngine.RectTransform","UnityEngine.Vector2","UnityEngine.Camera","UnityEngine.Vector2&"},"System.Boolean",true);}
+        catch(const std::exception&) {b.screen_local=nullptr; /* 仅影响大地图光标传送 */}
         auto* world=Class("Lens.Gameplay.Modules.Azur","AzurWorld");
         b.proxy=Method(world,"get_proxyCenter",{},"Azur.Gameplay.World.Proxy.ProxyManager",true);
         b.world_id=Method(Class("Azur.Gameplay.World.Proxy","ProxyManager"),"get_curWorldId",{},"System.Int32");
@@ -334,6 +355,8 @@ bool Available(std::string_view key){return (Owns(key)||key=="groundTeleport")&&
 std::string Reason(std::string_view key){
     if(!Owns(key)&&key!="groundTeleport")return "Unknown map feature";
     if(!out_stuck_hook.Healthy()) {auto error=out_stuck_hook.CoverageError();return error.empty()?"Map teleport hot-update dispatch coverage was lost":error;}
+    // 布局自检/光标传送的降级信息只在使用相应功能时报出，
+    // 不挂到“贴地传送”这类仍可用的功能上，避免误导演示成不可用。
     return ready?last_error:init_error;
 }
 bool Pending(){return transfer.active;}
