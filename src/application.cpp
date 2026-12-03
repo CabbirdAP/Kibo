@@ -1,5 +1,6 @@
 #include "kibo/application.hpp"
 #include "kibo/features/battle.hpp"
+#include "kibo/features/catch.hpp"
 #include "kibo/features/movement.hpp"
 #include "kibo/features/story.hpp"
 #include "kibo/features/world.hpp"
@@ -217,8 +218,8 @@ struct Application::Impl {
     bool game_thread_bound{};
     std::atomic_bool gameplay_active{};
     bool gameplay_observed{};
-    std::array<bool, 5> native_backend_ready{};
-    std::array<std::string, 5> native_binding_errors;
+    std::array<bool, 6> native_backend_ready{};
+    std::array<std::string, 6> native_binding_errors;
     bool selections_loaded{};
     bool stop_selections_captured{};
     std::string metadata_error, lua_binding_error, lua_readiness_error, hook_coverage_error, menu_input_error;
@@ -227,6 +228,9 @@ struct Application::Impl {
     bool world_stopped{};
     bool story_stopped{};
     bool pickup_stopped{};
+    bool catch_stopped{};
+    std::uint64_t catch_targets_revision{};
+    int input_guard_stuck{};
     bool lua_bound{};
     bool lua_initialized{};
     bool lua_modules_initialized{};
@@ -306,6 +310,7 @@ struct Application::Impl {
                 else if (backend == "battle") { state.available = battle::Available(key); state.reason = battle::Reason(key); }
                 else if (backend == "movement") { state.available = movement::Available(key); state.reason = movement::Reason(key); }
                 else if (backend == "world") { state.available = world::Available(key); state.reason = world::Reason(key); }
+                else if (backend == "catch") { state.available = capture::Available(key); state.reason = capture::Reason(key); }
                 else if (backend == "lua") {
                     const auto* module = FindModule(feature.value("module", ""));
                     if (module && module->spec.value("initialize", true)) {
@@ -408,6 +413,7 @@ struct Application::Impl {
         initialize(2, "world", [&](std::string& detail) { return world::Initialize(api, lua, detail); });
         initialize(3, "story", [&](std::string& detail) { return story::Initialize(api, lua, detail); });
         initialize(4, "pickup", [&](std::string& detail) { return pickup::Initialize(api, lua, detail); });
+        initialize(5, "catch", [&](std::string& detail) { return capture::Initialize(api, lua, detail); });
         if (native_backend_ready[2] && !selections_loaded) {
             std::string selections;
             {
@@ -549,6 +555,7 @@ struct Application::Impl {
         if (backend == "battle") return battle::Action(key, error);
         if (backend == "movement") return movement::Action(key, error);
         if (backend == "world") return world::Action(key, error);
+        if (backend == "catch") return capture::Action(key, error);
         error = "Unknown native action backend";
         return false;
     }
@@ -690,6 +697,10 @@ struct Application::Impl {
                 if (const auto* text = std::get_if<std::string>(&value)) applied = movement::SetText(key, *text, error);
                 else applied = movement::Set(key, Number(value), error);
             } else if (backend == "world") applied = world::Set(key, Number(value), error);
+            else if (backend == "catch") {
+                if (const auto* text = std::get_if<std::string>(&value)) applied = capture::SetText(key, *text, error);
+                else applied = capture::Set(key, Number(value), error);
+            }
             if (!applied) { apply_pending = true; SetOutput(id, error); }
             else {
                 applied_values[id] = value;
@@ -1028,6 +1039,8 @@ struct Application::Impl {
                         if (target == list.items.end()) error = "解密目标已不在当前地图列表中";
                         else if (world_map::GroundTeleport(target->x, target->y, target->z, true, 200, error)) result = "已提交传送";
                     } else if (world_puzzle::ActionForUnit(action, command.at("id").get<int>(), error)) result = "已提交";
+                } else if (type == "catch") {
+                    if (capture::UiCommand(action, command.value("name", std::string()), error)) result = "已更新捕捉目标";
                 } else error = "Unknown UI action";
             } catch (const std::exception& exception) { error = exception.what(); }
             UiCommandResult(type, error, result);
@@ -1062,6 +1075,14 @@ struct Application::Impl {
         }
     }
     void CaptureUi() {
+        // 捕捉目标由界面维护；这里把后端的多选列表写回配置，独立于菜单可见性。
+        if (capture::TargetsRevision() != catch_targets_revision) {
+            catch_targets_revision = capture::TargetsRevision();
+            const auto targets = capture::TargetsText();
+            std::lock_guard lock(mutex);
+            auto& stored = desired.at("catch.targets");
+            if (std::get<std::string>(stored) != targets) { stored = targets; ++revision; }
+        }
         if (renderer && !renderer->MenuVisible()) return;
         const int page=ui_data_page.load(std::memory_order_acquire);
         const bool all=!renderer;
@@ -1069,7 +1090,7 @@ struct Application::Impl {
         std::string error;
         const bool valid = native_backend_ready[1] &&
             movement::GetPosition(position[0], position[1], position[2], error);
-        auto snapshot = all||page==6||page==7 ? game_snapshot::Capture(api,lua,all||page==6) : Json::object();
+        auto snapshot = all||page==7||page==8 ? game_snapshot::Capture(api,lua,all||page==7) : Json::object();
         const auto* aura = FindModule("aura");
         snapshot["aura"] = Json{{"active", aura_wanted}, {"countsKnown", aura_counts_known || (aura && aura->available)},
             {"kills", aura_kills}, {"protected", aura_protected}, {"moduleReady", aura && aura->available}};
@@ -1080,7 +1101,7 @@ struct Application::Impl {
             {"tutorialKnown", story_state.tutorial_known}, {"tutorial", story_state.tutorial}, {"guide", story_state.guide},
             {"guidePending", story_state.guide_pending}, {"tutorialClosed", story_state.tutorial_closed},
             {"guideSkipped", story_state.guide_skipped}, {"error", story_state.error}};
-        if(all||page==6||page==7){
+        if(all||page==7||page==8){
         const auto puzzles = world_puzzle::ReadSnapshot();
         int current_world{};
         std::string world_error;
@@ -1094,9 +1115,13 @@ struct Application::Impl {
             {"blocked", puzzles.blocked}, {"pendingId", puzzles.pending_id}, {"items", std::move(items)}, {"error", puzzles.error},
             {"worldId", world_known ? Json(current_world) : Json()}};
         }
-        if(all||page==8)snapshot["home"] = Json::parse(world::Snapshot());
+        if(all||page==6){
+            auto catch_snapshot = Json::parse(capture::SnapshotJson(), nullptr, false);
+            if (!catch_snapshot.is_discarded() && catch_snapshot.is_object()) snapshot["catch"] = std::move(catch_snapshot);
+        }
+        if(all||page==9)snapshot["home"] = Json::parse(world::Snapshot());
         if(all||page==4)snapshot["heroes"] = Json::parse(world::HeroSnapshot());
-        if(all||page==3||page==8){
+        if(all||page==3||page==9){
         const auto wardrobe = world_wardrobe::ReadSnapshot();
         const auto dorm = world_dorm::ReadSnapshot();
         snapshot["wardrobe"] = Json{{"ready", wardrobe.available}, {"active", wardrobe.active}, {"countsKnown", wardrobe.counts_known},
@@ -1150,7 +1175,8 @@ struct Application::Impl {
             restore(world_stopped, world::Stop);
             restore(story_stopped, story::Stop);
             restore(pickup_stopped, pickup::Stop);
-            complete = complete && battle_stopped && movement_stopped && world_stopped && story_stopped && pickup_stopped;
+            restore(catch_stopped, capture::Stop);
+            complete = complete && battle_stopped && movement_stopped && world_stopped && story_stopped && pickup_stopped && catch_stopped;
         }
         for (auto iterator = modules.rbegin(); iterator != modules.rend(); ++iterator) {
             auto& module = *iterator;
@@ -1289,6 +1315,15 @@ void Application::OnGameFrame() {
             state.ClearInitializationError(state.menu_input_error);
         else state.InitializationError(state.menu_input_error,
             "Menu input guard: " + (menu_input_error.empty() ? std::string("Bindings are not ready") : menu_input_error));
+        // 看门狗：菜单已隐藏但输入仍被占用超过 1 秒，强制拆掉钩子，避免把玩家锁死。
+        if (!menu_owns_input && menu_input::Blocked()) {
+            if (++state.input_guard_stuck > 60) {
+                state.input_guard_stuck = 0;
+                std::string release_error;
+                if (!menu_input::Stop(release_error)) state.Error(release_error.empty() ? "Menu input watchdog could not release" : release_error);
+                else state.Error("Menu input watchdog released a stuck input block");
+            }
+        } else state.input_guard_stuck = 0;
         if (!gameplay_active) { state.PollHotkeys(); return; }
         if (!metadata_advanced) state.api.AdvanceMetadata();
         state.InitializeGame(now);
@@ -1334,6 +1369,7 @@ void Application::OnGameFrame() {
         world::Tick();
         story::Tick();
         pickup::Tick();
+        capture::Tick();
         state.TickLua(values, now);
         if (now >= state.next_capability_refresh) {
             std::string coverage_error;

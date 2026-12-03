@@ -39,6 +39,13 @@
       "gate": "focus"
     },
     {
+      "name": "capture",
+      "initialize": true,
+      "stop": "return __kibo_capture.stop()",
+      "gate": "focus",
+      "integrationEvidence": "星结协议 11223/10714/11224 与 PetCatchManagerMgr 校验；状态机由 catch.cpp 每 200ms 驱动，不由调度器轮询。"
+    },
+    {
       "name": "story",
       "initialize": true,
       "apply": "if __kibo_story.autoGuideEnabled and not ${story.autoGuide} then __kibo_story.stop() end __kibo_story.autoGuideEnabled=${story.autoGuide} return \"ok\"",
