@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace cabbird::launcher {
@@ -15,6 +16,7 @@ namespace cabbird::launcher {
 enum class AzurPromiliaClient : std::uint8_t {
     MainlandChina,
     Global,
+    Japan,
 };
 
 struct LauncherClientConfiguration final {
@@ -66,15 +68,24 @@ struct LauncherConfiguration final {
     int frame_rate_limit{kLauncherDefaultFrameRate};
     LauncherClientConfiguration mainland_china;
     LauncherClientConfiguration global;
+    LauncherClientConfiguration japan;
     bool load_cabbird{};
     std::filesystem::path cabbird_directory;
 
     [[nodiscard]] LauncherClientConfiguration& Selected() noexcept {
-        return selected_client == AzurPromiliaClient::Global ? global : mainland_china;
+        switch (selected_client) {
+        case AzurPromiliaClient::Global: return global;
+        case AzurPromiliaClient::Japan: return japan;
+        default: return mainland_china;
+        }
     }
 
     [[nodiscard]] const LauncherClientConfiguration& Selected() const noexcept {
-        return selected_client == AzurPromiliaClient::Global ? global : mainland_china;
+        switch (selected_client) {
+        case AzurPromiliaClient::Global: return global;
+        case AzurPromiliaClient::Japan: return japan;
+        default: return mainland_china;
+        }
     }
 };
 
@@ -112,6 +123,10 @@ struct LauncherDiscoveryOptions final {
 
 [[nodiscard]] bool IsAzurPromiliaGameDirectory(
     const std::filesystem::path& directory) noexcept;
+[[nodiscard]] bool IsAzurPromiliaGameDirectory(
+    const std::filesystem::path& directory, AzurPromiliaClient client) noexcept;
+[[nodiscard]] std::wstring_view GameExecutableName(AzurPromiliaClient client) noexcept;
+[[nodiscard]] std::wstring_view LauncherExecutableName(AzurPromiliaClient client) noexcept;
 [[nodiscard]] bool IsAzurPromiliaLauncherExecutable(
     const std::filesystem::path& executable, AzurPromiliaClient client) noexcept;
 [[nodiscard]] LauncherClientConfiguration DiscoverLauncherConfiguration(

@@ -496,6 +496,7 @@ CABBIRD_I18N_MESSAGE(LauncherStatusSettingsSaved, "launcher.status.settings_save
 CABBIRD_I18N_MESSAGE(LauncherModeLaunch, "launcher.mode.launch")
 CABBIRD_I18N_MESSAGE(LauncherClientMainlandChina, "launcher.client.mainland_china")
 CABBIRD_I18N_MESSAGE(LauncherClientGlobal, "launcher.client.global")
+CABBIRD_I18N_MESSAGE(LauncherClientJapan, "launcher.client.japan")
 CABBIRD_I18N_MESSAGE(LauncherModeSettings, "launcher.mode.settings")
 CABBIRD_I18N_MESSAGE(LauncherAppearance, "launcher.setting.appearance")
 CABBIRD_I18N_MESSAGE(LauncherSectionUnityLauncherDirectory, "launcher.section.unity_launcher_directory")

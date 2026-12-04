@@ -1,4 +1,5 @@
 #include "kibo/il2cpp.hpp"
+#include "cabbird/artifact_crypto.hpp"
 #include <array>
 #include <algorithm>
 #include <cstring>
@@ -12,6 +13,23 @@
 
 namespace kibo {
 namespace {
+std::filesystem::path ModuleFilePath(HMODULE module) {
+    std::array<wchar_t, 32768> path{};
+    const DWORD length = GetModuleFileNameW(
+        module, path.data(), static_cast<DWORD>(path.size()));
+    if (length == 0 || length >= static_cast<DWORD>(path.size())) return {};
+    return std::filesystem::path(std::wstring(path.data(), static_cast<std::size_t>(length)));
+}
+bool IsJapaneseGameProcess() {
+    std::array<wchar_t, 32768> path{};
+    const DWORD length = GetModuleFileNameW(
+        nullptr, path.data(), static_cast<DWORD>(path.size()));
+    if (length == 0 || length >= static_cast<DWORD>(path.size())) return false;
+    const auto executable = std::filesystem::path(
+        std::wstring(path.data(), static_cast<std::size_t>(length))).filename().wstring();
+    return CompareStringOrdinal(
+        executable.c_str(), -1, L"AzurPromiliaJP.exe", -1, TRUE) == CSTR_EQUAL;
+}
 bool ExecutableInModule(const void* address, HMODULE module) {
     MEMORY_BASIC_INFORMATION memory{};
     return address && VirtualQuery(address, &memory, sizeof(memory)) && memory.State == MEM_COMMIT &&
@@ -263,8 +281,10 @@ bool Il2cpp::LoadProfile(const std::filesystem::path& runtime_root, std::string&
         error = "IL2CPP compatibility profile must be loaded before Game initialization";
         return false;
     }
+    japanese_process_ = false;
     method_layout_valid_ = false;
     matched_profile_id_.clear();
+    matched_profile_sha256_.clear();
     dispatch_layout_valid_ = false;
     dispatch_layout_ = {};
     dispatch_layout_error_ = "IL2CPP hot dispatch profile is missing";
@@ -272,6 +292,12 @@ bool Il2cpp::LoadProfile(const std::filesystem::path& runtime_root, std::string&
     profile_integers_.clear();
     try {
         if (!module_) throw std::runtime_error("IL2CPP exports are not bound");
+        japanese_process_ = IsJapaneseGameProcess();
+        const bool japanese_process = japanese_process_;
+        const std::string module_sha256 = japanese_process
+            ? cabbird::Sha256FileHex(ModuleFilePath(module_)) : std::string{};
+        if (japanese_process && module_sha256.empty())
+            throw std::runtime_error("JP GameAssembly.dll SHA-256 is unavailable");
         std::ifstream input(runtime_root / L"profile" / L"il2cpp.compatibility.profile.json");
         if (!input) throw std::runtime_error("IL2CPP method entry profile is missing");
         const auto profile = nlohmann::json::parse(input);
@@ -281,7 +307,11 @@ bool Il2cpp::LoadProfile(const std::filesystem::path& runtime_root, std::string&
             for (auto it = bodies->begin(); it != bodies->end(); ++it) {
                 auto& candidates = hook_bodies_[it.key()];
                 for (const auto& candidate : it.value())
-                    candidates.push_back({ProfileBytes(candidate.at("bytes")), candidate.at("requiresMethodInfo").get<bool>()});
+                    candidates.push_back({
+                        candidate.value("id", std::string{}),
+                        candidate.value("sourceSha256", std::string{}),
+                        ProfileBytes(candidate.at("bytes")),
+                        candidate.at("requiresMethodInfo").get<bool>()});
             }
         }
         if (const auto integers = profile.find("integers"); integers != profile.end())
@@ -292,6 +322,10 @@ bool Il2cpp::LoadProfile(const std::filesystem::path& runtime_root, std::string&
             throw std::runtime_error("IL2CPP method entry profile uses an unsupported export");
         const auto* exported = reinterpret_cast<const std::uint8_t*>(runtime_invoke);
         for (const auto& candidate : entry.at("candidates")) {
+            const auto profile_id = candidate.at("id").get<std::string>();
+            if (profile_id.starts_with("jp-") != japanese_process) continue;
+            if (japanese_process && !cabbird::ConstantTimeHexEqual(
+                    candidate.value("sourceSha256", std::string{}), module_sha256)) continue;
             const auto export_bytes = ProfileBytes(candidate.at("exportBytes"));
             const auto invoke_bytes = ProfileBytes(candidate.at("invokeBodyBytes"));
             const auto dispatch_bytes = ProfileBytes(candidate.at("dispatchBodyBytes"));
@@ -317,6 +351,9 @@ bool Il2cpp::LoadProfile(const std::filesystem::path& runtime_root, std::string&
                     selected = &layout;
                 }
                 if (!selected) throw std::runtime_error("Hot dispatch profile has no matching runtime");
+                if (japanese_process && !cabbird::ConstantTimeHexEqual(
+                        selected->value("sourceSha256", std::string{}), module_sha256))
+                    throw std::runtime_error("Hot dispatch profile SHA-256 does not match GameAssembly.dll");
                 const auto init = DispatchProof(module_, selected->at("initializer"));
                 const auto direct = DispatchProof(module_, selected->at("directCall"));
                 const auto lookup = DispatchProof(module_, selected->at("virtualLookup"));
@@ -365,8 +402,24 @@ bool Il2cpp::LoadProfile(const std::filesystem::path& runtime_root, std::string&
                 dispatch_layout_valid_ = true;
                 dispatch_layout_error_.clear();
             }
+            if (const auto integers = candidate.find("integers"); integers != candidate.end()) {
+                if (!integers->is_object())
+                    throw std::runtime_error("IL2CPP candidate profile integers are invalid");
+                profile_integers_.clear();
+                for (auto it = integers->begin(); it != integers->end(); ++it) {
+                    if (!it.value().is_object() || !it.value().contains("value") ||
+                        !it.value().at("value").is_number_integer())
+                        throw std::runtime_error("IL2CPP candidate profile integer is invalid");
+                    profile_integers_.emplace(it.key(), it.value().at("value").get<int>());
+                }
+            } else if (candidate.at("id").get<std::string>().starts_with("jp-")) {
+                // Do not inherit CN/Global object classifiers when an older JP
+                // profile has no build-specific integer evidence.
+                profile_integers_.clear();
+            }
             method_pointer_offset_ = configured_offset;
-            matched_profile_id_ = candidate.at("id").get<std::string>();
+            matched_profile_id_ = profile_id;
+            matched_profile_sha256_ = japanese_process ? module_sha256 : std::string{};
             method_layout_valid_ = true;
             method_layout_error_.clear();
             return true;
@@ -390,6 +443,9 @@ bool Il2cpp::ValidateHookBody(const void* method, std::string_view key, std::str
     const auto found = hook_bodies_.find(key);
     if (found != hook_bodies_.end()) {
         for (const auto& body : found->second) {
+            if (body.profile_id != matched_profile_id_) continue;
+            if (matched_profile_id_.starts_with("jp-") && !cabbird::ConstantTimeHexEqual(
+                    body.source_sha256, matched_profile_sha256_)) continue;
             if (Matches(entry, module_, body.bytes)) {
                 if (requires_method_info) *requires_method_info = body.requires_info;
                 return true;

@@ -3,6 +3,7 @@ set(KIBO_RELEASE_VERSION "1.0.0" CACHE STRING "Release version used to configure
 include(cmake/kibo_version.cmake)
 kibo_resolve_version("${KIBO_RELEASE_VERSION}" KIBO_PROJECT_VERSION KIBO_VERSION_STRING)
 project(Kibo VERSION "${KIBO_PROJECT_VERSION}" LANGUAGES C CXX)
+include(CTest)
 if(NOT WIN32 OR NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
     message(FATAL_ERROR "The payload requires Windows x64")
 endif()
@@ -60,12 +61,13 @@ add_custom_target(kibo_resources DEPENDS "${KIBO_EMBEDDED_ICON}" "${KIBO_EMBEDDE
 add_dependencies(kibo_branding kibo_resources)
 add_library(kibo_payload SHARED
     src/compat/bootstrap.cpp src/compat/manual_map_exception.cpp "${CMAKE_CURRENT_BINARY_DIR}/generated/product.rc"
+    launcher/src/repository/artifact_crypto.cpp
     src/il2cpp.cpp src/lua_bridge.cpp src/native_hooks.cpp src/log.cpp src/telemetry.cpp
     src/application.cpp src/settings.cpp src/render.cpp src/hotkeys.cpp src/menu_input_guard.cpp src/game_snapshot.cpp src/teleport_points.cpp src/skin_records.cpp
     src/features/battle.cpp src/features/movement.cpp src/features/world.cpp
     src/features/story.cpp src/features/world_dorm.cpp src/features/world_wardrobe.cpp
     src/features/world_map.cpp src/features/world_puzzle.cpp src/features/world_pickup.cpp)
-target_include_directories(kibo_payload PRIVATE include "${CMAKE_CURRENT_BINARY_DIR}/generated")
+target_include_directories(kibo_payload PRIVATE include launcher/include "${CMAKE_CURRENT_BINARY_DIR}/generated")
 target_compile_definitions(kibo_payload PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX UNICODE _UNICODE
     IMGUI_IMPL_WIN32_DISABLE_GAMEPAD KIBO_VERSION_STRING="${KIBO_VERSION_STRING}")
 target_link_libraries(kibo_payload PRIVATE kibo_branding kibo_imgui minhook nlohmann_json::nlohmann_json
@@ -90,6 +92,24 @@ foreach(profile IN LISTS KIBO_COMPATIBILITY_PROFILES)
 endforeach()
 add_dependencies(kibo_payload kibo_profiles kibo_resources)
 include(cmake/Launcher.cmake)
+if(BUILD_TESTING)
+    add_executable(kibo_launcher_configuration_test EXCLUDE_FROM_ALL
+        launcher/tests/configuration_test.cpp
+        launcher/src/launcher/configuration.cpp
+        launcher/src/render/dx11/liquid_glass.cpp
+        launcher/src/ui/cabbird_ui_theme.cpp
+        launcher/src/i18n/i18n.cpp
+        ${CABBIRD_GLASS_SHADER_HEADERS})
+    target_include_directories(kibo_launcher_configuration_test PRIVATE
+        "${CABBIRD_GENERATED_DIR}" "${KIBO_LAUNCHER_SOURCE_DIR}/include" include)
+    target_compile_definitions(kibo_launcher_configuration_test PRIVATE
+        UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
+    target_compile_options(kibo_launcher_configuration_test PRIVATE /utf-8)
+    target_link_libraries(kibo_launcher_configuration_test PRIVATE
+        kibo_imgui nlohmann_json::nlohmann_json
+        d3d11 dxgi dxguid dwmapi dcomp d3dcompiler advapi32)
+    add_test(NAME kibo_launcher_configuration_test COMMAND kibo_launcher_configuration_test)
+endif()
 install(TARGETS kibo_payload RUNTIME DESTINATION Kibo COMPONENT GameRuntime LIBRARY DESTINATION Kibo COMPONENT GameRuntime)
 install(FILES ${KIBO_COMPATIBILITY_PROFILES} DESTINATION Kibo/profile COMPONENT GameRuntime)
 

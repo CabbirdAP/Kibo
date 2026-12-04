@@ -867,10 +867,12 @@ public:
         Queue(cabbird::MessageId::LauncherStatusLaunchingAttach, [this] {
             bool load_cabbird{};
             std::filesystem::path cabbird_directory;
+            cabbird::launcher::AzurPromiliaClient client{};
             {
                 std::scoped_lock lock(state_mutex_);
                 load_cabbird = configuration_.load_cabbird;
                 cabbird_directory = configuration_.cabbird_directory;
+                client = configuration_.selected_client;
             }
             const auto launcher = LauncherExecutable();
             const auto selected = ResolveLaunchRuntime();
@@ -881,6 +883,8 @@ public:
             cabbird::launcher::ManualMapLaunchOptions options;
             options.launcher_path = launcher;
             options.working_directory = launcher.parent_path();
+            options.target_executable_name = std::wstring(
+                cabbird::launcher::GameExecutableName(client));
             options.manual_map.core_path = selected.core_path;
             options.manual_map.runtime_root = selected.runtime_root;
             options.manual_map.log_directory = options.manual_map.runtime_root / L"logs";
@@ -1518,13 +1522,22 @@ private:
     void InitializePathsImpl() {
         cabbird::launcher::RemoveUpdateLeftovers(payload_root_);
         const auto loaded = cabbird::launcher::LoadLauncherConfiguration(configuration_path_);
-        const auto game_processes = cabbird::launcher::EnumerateAttachableProcesses();
+        auto configuration = loaded.configuration;
+        const auto game_processes = cabbird::launcher::EnumerateAttachableProcesses(
+            cabbird::launcher::GameExecutableName(configuration.selected_client));
         const auto launcher_processes =
             cabbird::launcher::EnumerateAttachableProcesses(L"launcher.exe");
-        auto configuration = loaded.configuration;
+        const auto japanese_launcher_processes =
+            cabbird::launcher::EnumerateAttachableProcesses(
+                cabbird::launcher::LauncherExecutableName(
+                    cabbird::launcher::AzurPromiliaClient::Japan));
         if (configuration.language.empty()) {
-            const auto config = unitymem::AnalyzerConfig::Load(runtime_directory_ / L"cabbird.ini");
-            configuration.language = cabbird::LanguagePreferenceName(config.platform_language);
+            if (configuration.selected_client == cabbird::launcher::AzurPromiliaClient::Japan) {
+                configuration.language = "zh-CN";
+            } else {
+                const auto config = unitymem::AnalyzerConfig::Load(runtime_directory_ / L"cabbird.ini");
+                configuration.language = cabbird::LanguagePreferenceName(config.platform_language);
+            }
         }
         const auto discover = [this, &game_processes, &configuration](
                                   const cabbird::launcher::AzurPromiliaClient client,
@@ -1546,15 +1559,17 @@ private:
                     options.running_launcher_executables.push_back(process.executable_path);
                 }
             }
-            return cabbird::launcher::DiscoverLauncherConfiguration(
-                client == cabbird::launcher::AzurPromiliaClient::Global
-                    ? configuration.global : configuration.mainland_china,
-                options);
+            const auto& preferred = client == cabbird::launcher::AzurPromiliaClient::Global
+                ? configuration.global : client == cabbird::launcher::AzurPromiliaClient::Japan
+                    ? configuration.japan : configuration.mainland_china;
+            return cabbird::launcher::DiscoverLauncherConfiguration(preferred, options);
         };
         configuration.mainland_china = discover(
             cabbird::launcher::AzurPromiliaClient::MainlandChina, launcher_processes);
         configuration.global = discover(
             cabbird::launcher::AzurPromiliaClient::Global, launcher_processes);
+        configuration.japan = discover(
+            cabbird::launcher::AzurPromiliaClient::Japan, japanese_launcher_processes);
         {
             std::scoped_lock lock(state_mutex_);
             configuration_ = std::move(configuration);
@@ -1632,7 +1647,9 @@ private:
             kibo::LauncherTelemetryUsage usage;
             usage.theme = snapshot.theme;
             usage.custom_background = snapshot.theme_layout->HasBackground() && !snapshot.artwork.background.empty();
-            usage.client = snapshot.selected_client == cabbird::launcher::AzurPromiliaClient::Global ? "global" : "cn";
+            usage.client = snapshot.selected_client == cabbird::launcher::AzurPromiliaClient::Global
+                ? "global" : snapshot.selected_client == cabbird::launcher::AzurPromiliaClient::Japan
+                    ? "jp" : "cn";
             usage.dual_cabbird = snapshot.load_cabbird;
             telemetry_attempt_day_ = day;
             telemetry_worker_ = std::jthread([options = std::move(options), usage = std::move(usage)](
@@ -1641,7 +1658,9 @@ private:
     }
 
     void RefreshProcessesImpl(ProcessAnnounce announce = ProcessAnnounce::Always) {
-        auto processes = cabbird::launcher::EnumerateAttachableProcesses();
+        const auto selected_client = Snapshot().selected_client;
+        auto processes = cabbird::launcher::EnumerateAttachableProcesses(
+            cabbird::launcher::GameExecutableName(selected_client));
         const auto game_directory = GameDirectory();
         if (!game_directory.empty()) {
             std::erase_if(processes, [&game_directory](const auto& process) {
@@ -2126,12 +2145,12 @@ std::optional<std::filesystem::path> ChooseLauncherExecutable(
     }
     const std::wstring executable_filter = Utf8Wide(
         translator.Text(cabbird::MessageId::LauncherDialogExecutableFilter));
-    const wchar_t* launcher_name = client == cabbird::launcher::AzurPromiliaClient::Global
-        ? L"launcher.exe" : L"launcher.exe";
+    const auto launcher_name = cabbird::launcher::LauncherExecutableName(client);
     const wchar_t* launcher_label = client == cabbird::launcher::AzurPromiliaClient::Global
-        ? L"UNITY Global Launcher" : L"UNITY Launcher";
+        ? L"UNITY Global Launcher" : client == cabbird::launcher::AzurPromiliaClient::Japan
+            ? L"Yostar Games Launcher" : L"UNITY Launcher";
     const COMDLG_FILTERSPEC filters[]{
-        {launcher_label, launcher_name},
+        {launcher_label, launcher_name.data()},
         {executable_filter.c_str(), L"*.exe"},
     };
     static_cast<void>(dialog->SetFileTypes(
@@ -2406,16 +2425,21 @@ void DrawLauncherModes(LauncherMode& mode, const LauncherActions& actions,
     }
     ImGui::SameLine(0.0f, Scale(12.0f));
     const std::array clients{Text(translator, cabbird::MessageId::LauncherClientMainlandChina),
-        Text(translator, cabbird::MessageId::LauncherClientGlobal)};
+        Text(translator, cabbird::MessageId::LauncherClientGlobal),
+        Text(translator, cabbird::MessageId::LauncherClientJapan)};
+    constexpr std::array client_ids{
+        cabbird::launcher::AzurPromiliaClient::MainlandChina,
+        cabbird::launcher::AzurPromiliaClient::Global,
+        cabbird::launcher::AzurPromiliaClient::Japan};
     cabbird::glass::SegmentedOptions client_options;
     client_options.height = 54.0f;
     client_options.padding_x = 26.0f;
     client_options.scale = g_launcher_dpi_scale;
-    client_options.disabled_mask = snapshot.busy ? 0b11U : 0U;
-    int client = snapshot.selected_client == cabbird::launcher::AzurPromiliaClient::Global ? 1 : 0;
+    client_options.disabled_mask = snapshot.busy ? 0b111U : 0U;
+    int client = snapshot.selected_client == cabbird::launcher::AzurPromiliaClient::Global ? 1
+        : snapshot.selected_client == cabbird::launcher::AzurPromiliaClient::Japan ? 2 : 0;
     if (cabbird::glass::SegmentedControl("launcher-client", clients, client, client_options)) {
-        actions.select_client(client == 1 ? cabbird::launcher::AzurPromiliaClient::Global
-                                         : cabbird::launcher::AzurPromiliaClient::MainlandChina);
+        actions.select_client(client_ids[static_cast<std::size_t>(client)]);
         g_launcher_hotkey_capture = false;
     }
     ImGui::EndChild();

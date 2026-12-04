@@ -75,6 +75,8 @@ public:
                           bool* requires_method_info = nullptr) const;
     bool ProfileInteger(std::string_view key, int& value, std::string& error) const;
     std::string MatchedProfileId() const { return matched_profile_id_; }
+    std::string MatchedProfileSha256() const { return matched_profile_sha256_; }
+    bool IsJapaneseProcess() const noexcept { return japanese_process_; }
     void* Attach() const;
     void Detach(void* thread) const;
 
@@ -164,13 +166,20 @@ private:
     mutable std::map<const void*,ClassIndex> class_indexes_;
     mutable std::size_t class_scan_budget_{512}, next_index_image_{};
     mutable ULONGLONG class_scan_deadline_{};
-    struct HookBody { std::vector<std::uint8_t> bytes; bool requires_info{}; };
+    struct HookBody {
+        std::string profile_id;
+        std::string source_sha256;
+        std::vector<std::uint8_t> bytes;
+        bool requires_info{};
+    };
     std::map<std::string, std::vector<HookBody>, std::less<>> hook_bodies_;
     std::map<std::string, int, std::less<>> profile_integers_;
     HMODULE module_{};
+    bool japanese_process_{};
     bool method_layout_valid_{};
     std::size_t method_pointer_offset_{};
     std::string matched_profile_id_;
+    std::string matched_profile_sha256_;
     std::string method_layout_error_{"IL2CPP method entry profile is not loaded"};
     struct DispatchLayout {
         std::size_t flags{}, direct{}, virtual_pointer{}, mirror{}, klass{}, slot{},
