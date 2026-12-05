@@ -1,0 +1,35 @@
+{
+  "schemaVersion": 1,
+  "features": [
+    {
+      "id": "world.unlockWardrobe",
+      "group": "外观",
+      "label": "本地衣装",
+      "kind": "toggle",
+      "default": false,
+      "min": 0,
+      "max": 1,
+      "step": 1,
+      "backend": "world",
+      "key": "unlockWardrobe",
+      "available": true,
+      "reason": "",
+      "gate": "master"
+    },
+    {
+      "id": "world.restoreWardrobe",
+      "group": "外观",
+      "label": "恢复衣装",
+      "kind": "action",
+      "default": false,
+      "min": 0,
+      "max": 1,
+      "step": 1,
+      "backend": "world",
+      "key": "restoreWardrobe",
+      "available": true,
+      "reason": "",
+      "gate": "master"
+    }
+  ]
+}

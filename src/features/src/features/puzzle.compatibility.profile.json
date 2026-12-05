@@ -1,0 +1,10 @@
+{
+  "schemaVersion": 1,
+  "excludedPlayableTypes": [0, 7, 27, 30, 37],
+  "jpEvidence": {
+    "id": "jp-1.0",
+    "sourceSha256": "b5af96a0df164e246c9c5c89dd8b83ce7359f32d2a390e61681629a0f0eb244f",
+    "clientVersion": "jp-pc-1.0.2",
+    "excludedPlayableTypes": [0, 7, 27, 30, 37]
+  }
+}

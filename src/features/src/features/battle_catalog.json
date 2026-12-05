@@ -1,0 +1,151 @@
+{
+  "features": [
+    {
+      "id": "battle.god",
+      "group": "Battle",
+      "label": "God mode",
+      "kind": "toggle",
+      "default": false,
+      "backend": "battle",
+      "key": "god",
+      "available": true,
+      "reason": "",
+      "gate": "focus"
+    },
+    {
+      "id": "battle.multiHit",
+      "group": "Battle",
+      "label": "Multi-hit",
+      "kind": "toggle",
+      "default": false,
+      "backend": "battle",
+      "key": "multiHit",
+      "available": true,
+      "reason": "",
+      "gate": "focus"
+    },
+    {
+      "id": "battle.multiHitCount",
+      "group": "Battle",
+      "label": "Hits per attack",
+      "kind": "integer",
+      "default": 3,
+      "backend": "battle",
+      "key": "multiHitCount",
+      "available": true,
+      "reason": "",
+      "min": 1,
+      "max": 1024,
+      "step": 1,
+      "gate": "focus"
+    },
+    {
+      "id": "battle.forceBreak",
+      "group": "Battle",
+      "label": "Instant weakness break",
+      "kind": "toggle",
+      "default": false,
+      "backend": "battle",
+      "key": "forceBreak",
+      "available": true,
+      "reason": "",
+      "gate": "focus"
+    },
+    {
+      "id": "battle.noSkillCd",
+      "group": "Battle",
+      "label": "No skill cooldown",
+      "kind": "toggle",
+      "default": false,
+      "backend": "battle",
+      "key": "noSkillCd",
+      "available": true,
+      "reason": "",
+      "gate": "focus"
+    },
+    {
+      "id": "battle.infiniteSp",
+      "group": "Battle",
+      "label": "Infinite energy",
+      "kind": "toggle",
+      "default": false,
+      "backend": "battle",
+      "key": "infiniteSp",
+      "available": true,
+      "reason": "",
+      "gate": "focus"
+    },
+    {
+      "id": "battle.alwaysCrit",
+      "group": "Battle",
+      "label": "Always critical",
+      "kind": "toggle",
+      "default": false,
+      "backend": "battle",
+      "key": "alwaysCrit",
+      "available": true,
+      "reason": "",
+      "gate": "focus"
+    },
+    {
+      "id": "battle.stealth",
+      "group": "Battle",
+      "label": "Stealth",
+      "kind": "toggle",
+      "default": false,
+      "backend": "battle",
+      "key": "stealth",
+      "available": true,
+      "reason": "",
+      "gate": "focus"
+    },
+    {
+      "id": "battle.catchNoCd",
+      "group": "Battle",
+      "label": "No capture cooldown",
+      "kind": "toggle",
+      "default": false,
+      "backend": "battle",
+      "key": "catchNoCd",
+      "available": true,
+      "reason": "",
+      "gate": "focus"
+    },
+    {
+      "id": "battle.forceOutBattle",
+      "group": "Battle",
+      "label": "Leave battle",
+      "kind": "action",
+      "default": null,
+      "backend": "battle",
+      "key": "forceOutBattle",
+      "available": true,
+      "reason": "",
+      "gate": "focus"
+    },
+    {
+      "id": "battle.duelWin",
+      "group": "Battle",
+      "label": "Win pet duel",
+      "kind": "action",
+      "default": null,
+      "backend": "battle",
+      "key": "duelWin",
+      "available": true,
+      "reason": "",
+      "gate": "focus"
+    },
+    {
+      "id": "battle.monsterPassive",
+      "group": "Battle",
+      "label": "Passive monsters",
+      "kind": "toggle",
+      "default": false,
+      "backend": "battle",
+      "key": "monsterPassive",
+      "available": true,
+      "reason": "",
+      "gate": "focus"
+    }
+  ]
+}

@@ -1,0 +1,46 @@
+{
+  "schemaVersion": 1,
+  "features": [
+    {
+      "id": "world.mapTeleportEnabled",
+      "group": "传送",
+      "label": "地图光标传送",
+      "kind": "toggle",
+      "backend": "world",
+      "key": "mapTeleportEnabled",
+      "gate": "focus",
+      "available": true,
+      "reason": "",
+      "requiresBackend": "movement",
+      "requiresKey": "teleport",
+      "default": true
+    },
+    {
+      "id": "world.mapTeleportClose",
+      "group": "传送",
+      "label": "传送后关闭地图",
+      "kind": "toggle",
+      "backend": "world",
+      "key": "mapTeleportClose",
+      "gate": "focus",
+      "available": true,
+      "reason": "",
+      "requiresBackend": "movement",
+      "requiresKey": "teleport",
+      "default": true
+    },
+    {
+      "id": "world.mapTeleport",
+      "group": "传送",
+      "label": "传送到地图光标",
+      "kind": "action",
+      "backend": "world",
+      "key": "mapTeleport",
+      "gate": "focus",
+      "available": true,
+      "reason": "",
+      "requiresBackend": "movement",
+      "requiresKey": "teleport"
+    }
+  ]
+}

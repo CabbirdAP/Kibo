@@ -1,0 +1,154 @@
+{
+  "schemaVersion": 1,
+  "validation": "Resolve every field by recovered name, exact managed type and value size; addresses are obtained only from current IL2CPP metadata",
+  "fields": {
+    "aliveHp": {
+      "type": "System.Single",
+      "name": "m_hp"
+    },
+    "aliveSp": {
+      "type": "System.Single",
+      "name": "m_sp"
+    },
+    "aliveLockBreakWeakPoint": {
+      "type": "System.Boolean",
+      "name": "m_lockBreakWeakPoint"
+    },
+    "aliveForceBreak": {
+      "type": "System.Boolean",
+      "name": "m_forceBreak"
+    },
+    "aliveMinCd": {
+      "type": "System.Int32",
+      "name": "<skillMinCdPer>k__BackingField"
+    },
+    "aliveDamageIndexValue": {
+      "type": "System.Single",
+      "name": "m_totalDamageIndexValue"
+    },
+    "propertyUseMaximum": {
+      "type": "System.Boolean",
+      "name": "<useMaximumValue>k__BackingField"
+    },
+    "damageAttacker": {
+      "type": "Lens.Gameplay.Modules.BigWorld.EntityHandle",
+      "name": "m_attackerHandler"
+    },
+    "damageExecutor": {
+      "type": "Lens.Gameplay.Modules.BigWorld.EntityHandle",
+      "name": "m_executorHandler"
+    },
+    "damageSource": {
+      "type": "Lens.Gameplay.Modules.BigWorld.EntityHandle",
+      "name": "m_sourceHandler"
+    },
+    "damageCreator": {
+      "type": "Lens.Gameplay.Modules.BigWorld.EntityHandle",
+      "name": "m_creatorHandler"
+    },
+    "damageExecuted": {
+      "type": "System.Boolean",
+      "name": "p_executed"
+    },
+    "damageVerify": {
+      "type": "CustomBattleVerifyInfo",
+      "size": 40,
+      "name": "<elementVerifyInfo>k__BackingField"
+    },
+    "damageNumberLayers": {
+      "type": "System.Int32",
+      "name": "m_numberLayers"
+    },
+    "damageParentUniqueId": {
+      "type": "System.UInt64",
+      "name": "<parentUniqueId>k__BackingField"
+    },
+    "damageFree": {
+      "type": "System.Boolean",
+      "name": "m_free"
+    },
+    "damageRemote": {
+      "type": "System.Boolean",
+      "name": "<isRemote>k__BackingField"
+    },
+    "damageUseShake": {
+      "type": "System.Boolean",
+      "name": "m_useShake"
+    },
+    "damageCriticalRandom": {
+      "type": "System.Int32",
+      "name": "<criticalRandom>k__BackingField"
+    },
+    "damageCollision": {
+      "type": "Lens.Gameplay.Modules.BigWorld.CollisionInfo",
+      "size": 48,
+      "name": "<collisionInfo>k__BackingField"
+    },
+    "damageCollisionType": {
+      "type": "Lens.Gameplay.Modules.BigWorld.PreciseCollisionType",
+      "name": "collisionType"
+    },
+    "controlCannotBreak": {
+      "name": "cannotBreakCounter",
+      "type": "System.Int32"
+    },
+    "controlImmuneWeakPoint": {
+      "name": "immuneWeakPointDamageCouter",
+      "type": "System.Int32"
+    },
+    "aiTarget": {
+      "name": "<targetEntity>k__BackingField",
+      "type": "Lens.Gameplay.Modules.BigWorld.EntityHandle"
+    },
+    "aiBehaviorTreeTarget": {
+      "name": "behaviorTreeTargetEntityId",
+      "type": "System.Int32"
+    },
+    "controlSkillSlotFreezeMap": {
+      "name": "m_skillSlotFreezeMap",
+      "type": "System.Collections.Generic.Dictionary<System.Int32,System.Int32>"
+    },
+    "aiMoveTarget": {
+      "name": "<moveTargetEntity>k__BackingField",
+      "type": "Lens.Gameplay.Modules.BigWorld.EntityHandle"
+    },
+    "aiThreatDisabled": {
+      "name": "<isThreatDisabled>k__BackingField",
+      "type": "System.Boolean"
+    },
+    "aiAlertDisabled": {
+      "name": "<isAlertDisabled>k__BackingField",
+      "type": "System.Boolean"
+    },
+    "aiAttackToken": {
+      "name": "<hasAttackToken>k__BackingField",
+      "type": "System.Boolean"
+    }
+  },
+  "verifyResetPrefixBytes": 8,
+  "propertyIds": {
+    "energyMaximum": 6,
+    "criticalRate": 7
+  },
+  "criticalRateValue": 10000.0,
+  "nativeEntries": {
+    "damage": [
+      {
+        "requiresMethodInfo": true,
+        "pattern": "48 83 EC 38 49 8B C0 48 89 4C 24 20 48 89 54 24 28 48 8B C8 45 33 C0 48 8D 54 24 20 E8 ?? ?? ?? ?? 48 83 C4 38 C3"
+      },
+      {
+        "requiresMethodInfo": false,
+        "pattern": "48 8B C4 4C 89 40 18 48 89 50 10 48 89 48 08 53 56 57 41 54 41 55 41 56 41 57 48 81 EC 90 00 00 00 0F 29 70 B8 48 8B F2 4C 8B F1",
+        "jpEvidence": {
+          "id": "jp-1.0",
+          "clientVersion": "jp-pc-1.0.2",
+          "sourceFile": "GameAssembly-1.0-jp.dll",
+          "sourceSha256": "b5af96a0df164e246c9c5c89dd8b83ce7359f32d2a390e61681629a0f0eb244f",
+          "method": "Lens.Gameplay.Modules.BigWorld.AliveElementSystem.OnExecuteDamageElement(DamageElementBase)",
+          "rva": "0x1937C70"
+        }
+      }
+    ]
+  }
+}
