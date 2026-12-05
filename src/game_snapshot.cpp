@@ -225,6 +225,21 @@ public:
         ManagedRoot localized(api,Call(Bind(Table,"TDEnemy","get_name",{},"Lens.Gameplay.Modules.BigWorld.Config.LangString"),row.Get()));
         return Text(Bind("Lens.Gameplay.Modules.BigWorld.Config","LangString","get_value",{},"System.String"),localized.Get());
     }
+    // 图鉴按 petId 索引，而地图对象只带敌人/敌群 id：这里把两者接起来。
+    int PetIdOfEnemy(int id) {
+        if (id<=0) return 0;
+        bool print_error=false;
+        if (auto method=Bind(Table,"TDEnemyPackTable","GetData",{"System.Int32","System.Boolean"},"Azur.Gameplay.Table.TDEnemyPack",true)) {
+            ManagedRoot pack(api,Call(method,nullptr,{&id,&print_error}));
+            if (pack.Get() && Value<int>(Bind(Table,"TDEnemyPack","get_id",{},"System.Int32"),pack.Get())==id)
+                id=Value<int>(Bind(Table,"TDEnemyPack","get_enemyId",{},"System.Int32"),pack.Get());
+        }
+        auto enemy_method=Bind(Table,"TDEnemyTable","GetData",{"System.Int32","System.Boolean"},"Azur.Gameplay.Table.TDEnemy",true);
+        if (!enemy_method) return 0;
+        ManagedRoot row(api,Call(enemy_method,nullptr,{&id,&print_error}));
+        if (!row.Get() || Value<int>(Bind(Table,"TDEnemy","get_id",{},"System.Int32"),row.Get())!=id) return 0;
+        return Value<int>(Bind(Table,"TDEnemy","get_petId",{},"System.Int32"),row.Get());
+    }
     void CreatureMapInfo(ManagedObject* map,int id,Json& item) {
         auto server_method=Bind(MapNamespace,"MapService","GetServerData",{"System.Int32"},"Azur.Gameplay.World.Service.Map.ObjectServerData");
         if (!server_method) return;
@@ -248,9 +263,11 @@ public:
         if (!count) count=Value<int>(On(list,"get_Count",{},"System.Int32"),list);
         Require(count>=0 && count<=100000,"Enemy group species count is invalid");
         const auto get=On(list,"get_Item",{"System.Int32"},"System.Int32");
-        std::string names;std::set<std::string> seen;
+        std::string names;std::set<std::string> seen;int pet_id=0;
         auto append=[&](int i) {
-            auto name=EnemyName(Value<int>(get,list,{&i}));
+            const int enemy=Value<int>(get,list,{&i});
+            if (pet_id<=0) pet_id=PetIdOfEnemy(enemy);
+            auto name=EnemyName(enemy);
             if (!name.empty() && seen.insert(name).second) {if (!names.empty()) names+=" / ";names+=name;}
         };
         if (index>=0 && index<count) append(index);
@@ -261,6 +278,7 @@ public:
             case 4:prefix="★星彩 ";break;case 5:prefix="★闪光星彩 ";break;
             default:if (colorful>0) prefix="★星彩 ";else if (special_value>0) prefix="★特殊 ";break;
         }
+        if (pet_id>0) item["pet_id"]=pet_id;
         if (!names.empty()) {item["name"]=prefix+names;item["name_source"]="enemy_group_sync";}
         else if (!prefix.empty() && item["name"].is_string()) item["name"]=prefix+item["name"].get<std::string>();
     }

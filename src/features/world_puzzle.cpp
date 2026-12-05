@@ -2,6 +2,7 @@
 #include "kibo/features/world_map.hpp"
 #include "kibo/il2cpp.hpp"
 #include "kibo/lua_bridge.hpp"
+#include "cabbird/artifact_crypto.hpp"
 #include <nlohmann/json.hpp>
 #include <algorithm>
 #include <array>
@@ -25,7 +26,13 @@ using Objects = std::vector<Root>;
 constexpr std::string_view unit_type = "Lens.Gameplay.Modules.Azur.PlayableUnit";
 constexpr std::string_view int_list = "System.Collections.Generic.List<System.Int32>";
 struct Vec3 { float x{}, y{}, z{}; };
-struct Profile { std::unordered_set<int> excluded; bool loaded{}; } profile;
+struct Profile {
+    std::unordered_set<int> excluded;
+    std::unordered_set<int> jp_excluded;
+    std::string jp_profile_id;
+    std::string jp_source_sha256;
+    bool loaded{};
+} profile;
 std::string profile_error = "Puzzle compatibility profile is not loaded";
 struct Bindings {
     void *manager{}, *task_manager{}, *story{}, *dungeon{}, *service{}, *map{};
@@ -433,9 +440,20 @@ bool LoadProfile(const std::filesystem::path& path,std::string& error) {
         nlohmann::json json; input>>json;
         if(json.at("schemaVersion")!=1 || !json.at("excludedPlayableTypes").is_array() || json.at("excludedPlayableTypes").empty()) Fail("Invalid puzzle compatibility profile");
         Profile next;
-        for(const auto& value:json.at("excludedPlayableTypes")) {
-            if(!value.is_number_integer()) Fail("Puzzle excluded type is not an integer");
-            const int type=value.get<int>(); if(type<0 || !next.excluded.insert(type).second) Fail("Invalid or duplicate puzzle excluded type");
+        const auto read_excluded = [](const nlohmann::json& values, std::unordered_set<int>& excluded) {
+            if(!values.is_array() || values.empty()) Fail("Puzzle excluded types are invalid");
+            for(const auto& value:values) {
+                if(!value.is_number_integer()) Fail("Puzzle excluded type is not an integer");
+                const int type=value.get<int>(); if(type<0 || !excluded.insert(type).second) Fail("Invalid or duplicate puzzle excluded type");
+            }
+        };
+        read_excluded(json.at("excludedPlayableTypes"),next.excluded);
+        if(const auto evidence=json.find("jpEvidence");evidence!=json.end()) {
+            if(!evidence->is_object()) Fail("JP puzzle build evidence is invalid");
+            next.jp_profile_id=evidence->value("id",std::string{});
+            next.jp_source_sha256=evidence->value("sourceSha256",std::string{});
+            if(!next.jp_profile_id.starts_with("jp-") || next.jp_source_sha256.size()!=64) Fail("JP puzzle build identity is invalid");
+            read_excluded(evidence->at("excludedPlayableTypes"),next.jp_excluded);
         }
         next.loaded=true; profile=std::move(next); profile_error.clear(); return true;
     } catch(const std::exception& e) { profile={}; profile_error=error=e.what(); return false; }
@@ -448,7 +466,16 @@ bool Initialize(Il2cpp& api,std::string& error) {
     // Bind only reads metadata. A failed first attempt owns no game objects or
     // hooks, so rebuild its partial bindings when the game assemblies arrive.
     state->b={};state->error.clear();
-    try { if(!profile.loaded) Fail(profile_error); Bind(); state->available=true; return true; }
+    try {
+        if(!profile.loaded) Fail(profile_error);
+        if(api.IsJapaneseProcess()) {
+            if(profile.jp_profile_id!=api.MatchedProfileId() ||
+               !cabbird::ConstantTimeHexEqual(profile.jp_source_sha256,api.MatchedProfileSha256()))
+                Fail("Puzzle profile does not match the JP GameAssembly.dll build");
+            profile.excluded=profile.jp_excluded;
+        }
+        Bind(); state->available=true; return true;
+    }
     catch(const std::exception& e) { state->b={};state->error=error=e.what(); return false; }
 }
 bool Initialize(Il2cpp& api,LuaBridge& lua,std::string& error) {

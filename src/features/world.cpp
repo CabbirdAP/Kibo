@@ -36,6 +36,7 @@ namespace {
 Il2cpp* api{};
 LuaBridge* lua{};
 bool initialized{};
+  ULONGLONG next_map_retry{};
 struct Bindings {
     const void* loading{};
     void* store_class{};
@@ -2605,6 +2606,13 @@ bool Action(std::string_view key, std::string& error) {
 }
 void Tick() {
     if (!api || !api->IsGameThread()) return;
+  // 贴地传送首次初始化时元数据可能尚未就绪；按 2 秒节奏补绑，
+  // 避免“世界模块已就绪但地图传送永远不可用”。
+  if (!world_map::Available("groundTeleport") && GetTickCount64() >= next_map_retry) {
+    next_map_retry = GetTickCount64() + 2000;
+    std::string map_error;
+    world_map::Initialize(*api, map_error);
+  }
     if (initialized && GetTickCount64() >= next_binding_retry) {
         next_binding_retry = GetTickCount64() + 1000;
         // Metadata may appear after the initial frame. Fill only missing
