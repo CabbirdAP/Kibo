@@ -39,6 +39,9 @@ struct State {
 // Stable native storage outlives disabled callbacks, including a retrying Stop.
 State state;
 std::atomic_bool requested{};
+std::atomic<ULONGLONG> last_request{};
+std::atomic_bool full_reset{};
+std::atomic_bool panic_requested{};
 // The existing mapper does not initialize PE static TLS. Dynamic Win32 slots
 // preserve per-thread reentry state without introducing a .tls directory.
 ULONG_PTR DepthOf(DWORD slot) noexcept {
@@ -263,7 +266,7 @@ void Install() {
 void RestorePlayer() {
     if (state.player && state.player_saved.load()) {
         Internal own;
-        Invoke(state.slots[state.desired_active.load() ? Activate : Deactivate].method, state.player->Get());
+        Invoke(state.slots[Activate].method, state.player->Get());   // 一律重新激活，避免还原成 Deactivated
         state.player_saved.store(false);
     }
     state.player_identity.store(nullptr);
@@ -296,33 +299,66 @@ void CapturePlayer() {
 }
 void Restore() {
     Internal own;
-    // Restore the game's latest request, preserving pre-existing cutscene/UI gates.
-    if (state.force_saved.load()) { ForceValue(state.desired_force.load()); state.force_saved.store(false); }
-    RestorePlayer();
+    // 每一项独立兜底：任何一步失败都不能中断其余还原，更不能不还原
+    // “输入禁用/光标锁”这两个会直接把玩家锁死的状态。
+    if (state.force_saved.load()) {
+        try { ForceValue(false); } catch (...) {}   // 一律放开：还原成“禁用”等于永久锁死输入
+        state.force_saved.store(false);
+    }
+    try { RestorePlayer(); } catch (...) {}
     if (state.lock_saved.load()) {
-        state.set_lock(state.desired_lock.load());
+        try { state.set_lock(state.desired_lock.load()); } catch (...) {}
         state.lock_saved.store(false);
     }
     if (state.visible_saved.load()) {
-        state.set_visible(state.desired_visible.load());
+        try { state.set_visible(state.desired_visible.load()); } catch (...) {}
         state.visible_saved.store(false);
     }
-    if (state.applied.load()) state.reset_axes();
+    if (state.applied.load()) { try { state.reset_axes(); } catch (...) {} }
     state.applied.store(false, std::memory_order_release);
 }
 }
 
-void Request(bool blocked) noexcept { requested.store(blocked, std::memory_order_release); }
+bool ConsumeFullReset() noexcept { return full_reset.exchange(false, std::memory_order_acq_rel); }
+void RequestFullReset() noexcept { full_reset.store(true, std::memory_order_release); Panic(); }
+void Panic() noexcept { panic_requested.store(true, std::memory_order_release); }
+void Request(bool blocked) noexcept {
+    requested.store(blocked, std::memory_order_release);
+    last_request.store(GetTickCount64(), std::memory_order_release);
+}
 bool Blocked() noexcept { return requested.load(std::memory_order_acquire) || state.applied.load(std::memory_order_acquire); }
 bool Tick(const Il2cpp& api, bool blocked, std::string& error) {
     error.clear();
     if (!api.IsGameThread()) { error = "Menu input guard requires Game thread"; return false; }
+    // 渲染线程超过 1.5 秒没再上报 → 视为失效，强制解封（否则渲染卡住会把按键永久吞掉）
+    const auto stamp = last_request.load(std::memory_order_acquire);
+    if (blocked && stamp && GetTickCount64() - stamp > 1500) blocked = false;
     Request(blocked);
     state.api = &api;
     try {
+        if (panic_requested.exchange(false, std::memory_order_acq_rel)) {
+            Restore();
+            error = "Menu input panic release";
+            return true;
+        }
+        // 关闭菜单必须最先处理：即使上次 Stop() 只做了一半（stopping 残留），
+        // 也不能因此跳过还原，否则玩家会被永久锁输入。
+        if (!blocked) {
+            if (state.applied.load() || state.force_saved.load() || state.lock_saved.load() || state.visible_saved.load() || state.player_saved.load()) {
+                try { Restore(); }
+                catch (...) {
+                    // 兜底：恢复失败也必须放行游戏输入，否则菜单一关就把玩家锁死。
+                    state.applied.store(false, std::memory_order_release);
+                    state.force_saved.store(false);
+                    state.lock_saved.store(false);
+                    state.visible_saved.store(false);
+                    state.player_saved.store(false);
+                    error = "Menu input restore failed; released without restoring cursor state";
+                }
+            }
+            return true;
+        }
         if (state.stopping) { error = "Menu input cleanup is pending"; return false; }
-        // Closed menus need no managed discovery or state changes.
-        if (!blocked) { if (state.applied.load() || state.force_saved.load() || state.lock_saved.load() || state.visible_saved.load() || state.player_saved.load()) Restore(); return true; }
         if (!state.bindings) Resolve(api);
         if (!state.installed) Install();
         for (auto& slot : state.slots) Require(slot.hook.Healthy(), slot.hook.CoverageError());
@@ -345,6 +381,7 @@ bool Stop(std::string& error) {
     if (!state.api) return true;
     if (!state.api->IsGameThread()) { error = "Menu input cleanup requires Game thread"; return false; }
     state.stopping = true;
+    struct StoppingReset { bool& flag; ~StoppingReset() { flag = false; } } stopping_reset{state.stopping};
     try {
         Restore();
         bool disabled = true;

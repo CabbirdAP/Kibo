@@ -64,7 +64,8 @@ add_library(kibo_payload SHARED
     src/application.cpp src/settings.cpp src/render.cpp src/hotkeys.cpp src/menu_input_guard.cpp src/game_snapshot.cpp src/teleport_points.cpp src/skin_records.cpp
     src/features/battle.cpp src/features/movement.cpp src/features/world.cpp
     src/features/story.cpp src/features/world_dorm.cpp src/features/world_wardrobe.cpp
-    src/features/world_map.cpp src/features/world_puzzle.cpp src/features/world_pickup.cpp)
+    src/features/world_map.cpp src/features/world_puzzle.cpp src/features/world_pickup.cpp
+    src/features/catch.cpp)
 target_include_directories(kibo_payload PRIVATE include "${CMAKE_CURRENT_BINARY_DIR}/generated")
 target_compile_definitions(kibo_payload PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX UNICODE _UNICODE
     IMGUI_IMPL_WIN32_DISABLE_GAMEPAD KIBO_VERSION_STRING="${KIBO_VERSION_STRING}")
