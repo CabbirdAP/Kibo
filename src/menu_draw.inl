@@ -3,7 +3,28 @@
 void Application::Draw() {
     try {
         auto& state = *impl_;
-        if (state.gameplay_active.load(std::memory_order_acquire)) movement::Draw();
+        if (state.gameplay_active.load(std::memory_order_acquire)) {
+            movement::Draw();
+            menu::MinimapTarget target_copy;
+            std::array<double, 3> pos_copy{};
+            bool pos_valid = false;
+            menu::MinimapRect mm_copy{};
+            bool draw_guide = false;
+            {
+                std::lock_guard lock(state.mutex);
+                draw_guide = state.ui_collection_detail.minimap_guide;
+                state.ui_minimap_guide.store(draw_guide, std::memory_order_release);
+                if (draw_guide && state.ui_minimap.active && state.ui_position_valid && state.ui_minimap_target.valid) {
+                    target_copy = state.ui_minimap_target;
+                    pos_copy = state.ui_position;
+                    pos_valid = state.ui_position_valid;
+                    mm_copy = state.ui_minimap;
+                }
+            }
+            if (draw_guide && target_copy.valid && mm_copy.active && pos_valid) {
+                menu::DrawMinimapGuide(target_copy, pos_copy, pos_valid, mm_copy);
+            }
+        }
         const bool visible = !state.renderer || state.renderer->MenuVisible();
         state.ui_data_page.store(visible?state.ui_page:-1,std::memory_order_release);
         state.text_input_active.store(visible && ImGui::GetIO().WantTextInput, std::memory_order_release);
@@ -185,21 +206,6 @@ void Application::Draw() {
             auto boolean_value = [](const Json& data, const char* key, bool fallback = false) {
                 const auto it = data.find(key);
                 return it != data.end() && it->is_boolean() ? it->get<bool>() : fallback;
-            };
-            auto collection_available = [&](const Json& item) {
-                if (item.contains("available") && item["available"].is_boolean()) return item["available"].get<bool>() ? 1 : 0;
-                if (boolean_value(item, "completed") || (item.contains("active") && item["active"].is_boolean() && !item["active"].get<bool>())) return 0;
-                if (item.contains("completed") && item["completed"].is_boolean() && item.contains("active") && item["active"].is_boolean()) return 1;
-                return -1;
-            };
-            auto collection_matches = [&](const Json& item, int group, const std::string& keyword, bool only_available) {
-                if (group && integer_value(item, "group") != group) return false;
-                if (only_available && collection_available(item) != 1) return false;
-                if (keyword.empty()) return true;
-                auto name = item.value("name", std::string()), needle = keyword;
-                auto lower = [](std::string& value) { for (char& c : value) if (c >= 'A' && c <= 'Z') c = static_cast<char>(c + ('a' - 'A')); };
-                lower(name); lower(needle);
-                return name.find(needle) != std::string::npos || item.at("id").dump().find(keyword) != std::string::npos;
             };
             auto status_text = [&](const char* key) {
                 const auto& data = snapshot(key);
@@ -486,108 +492,15 @@ void Application::Draw() {
                     }
                 }
                 if (state.ui_teleport_page == 1) {
-                    { menu::Card card("tp_col_ctrl", "大世界收集传送");
-                        ImGui::BeginDisabled(!connected); if (menu::Button("扫描全图", {102 * scale, 30 * scale})) state.ui_commands.push_back({{"type", "collection"}, {"action", "refresh"}}); ImGui::EndDisabled(); ImGui::SameLine();
-                        action_button("movement.collectNext", "传送到最近", {112 * scale, 30 * scale}); ImGui::SameLine();
-                        action_button("movement.collectReset", "重置已传", {88 * scale, 30 * scale}, false); ImGui::SameLine(0, 6 * scale);
-                        binding("movement.collectNext", false, 86);
-                        ImGui::Dummy({0, 6});
-                        toggle("movement.collectAvailable", "仅显示未收集 / 可采集", false);
-                        ImGui::Dummy({0, 4});
-                        const auto* group = find("movement.collectGroup");
-                        if (group) {
-                            static constexpr const char* categories[]{"全部", "宝箱", "星瞳探索", "采集物", "奇波蛋", "奇波", "传送点", "钓鱼特殊"};
-                            const auto& collection = snapshot("collection");
-                            std::array<int, 8> counts{};
-                            if (collection.contains("items") && collection["items"].is_array()) for (const auto& item : collection["items"]) {
-                                if (std::get<bool>(state.desired.at("movement.collectAvailable")) && collection_available(item) != 1) continue;
-                                ++counts[0]; const int category = static_cast<int>(integer_value(item, "group")); if (category > 0 && category < 8) ++counts[category];
-                            }
-                            const int current = std::clamp(static_cast<int>(Number(state.desired.at("movement.collectGroup"))), 0, 7);
-                            const auto start = ImGui::GetCursorScreenPos(); const float width = (card.Width() - 18 * scale) / 4;
-                            for (int i = 0; i < 8; ++i) {
-                                ImGui::PushID(i); char label[64]{};
-                                if (collection.value("ready", false)) std::snprintf(label, sizeof(label), "%s (%d)", categories[i], counts[i]);
-                                else std::snprintf(label, sizeof(label), "%s", categories[i]);
-                                ImGui::SetCursorScreenPos(menu::Add(start, {(width + 6 * scale) * (i % 4), 37 * scale * (i / 4)}));
-                                if (menu::ChoiceButton(label, {width, 28 * scale}, current == i, 6)) {
-                                    state.desired.at("movement.collectGroup") = static_cast<double>(i); changed();
-                                }
-                                ImGui::PopID();
-                            }
-                            ImGui::SetCursorScreenPos(menu::Add(start, {0, 74 * scale})); ImGui::Dummy({0, 6});
-                        }
-                        {
-                            std::array<char, 64> buffer{}; const auto& keyword = std::get<std::string>(state.desired.at("movement.collectKeyword"));
-                            std::copy_n(keyword.data(), std::min(keyword.size(), buffer.size() - 1), buffer.data());
-                            ImGui::SetNextItemWidth(card.Width() - 74 * scale);
-                            if (ImGui::InputTextWithHint("##colsearch", "按名称或 ID 筛选（如 闪光 / 奇波 / 宝箱 / 铁矿）...", buffer.data(), buffer.size())) { state.desired.at("movement.collectKeyword") = std::string(buffer.data()); changed(); }
-                            ImGui::SameLine(); if (menu::Button("清除", {64 * scale, 28 * scale}, false)) { state.desired.at("movement.collectKeyword") = std::string(); changed(); }
-                        }
-                        const auto& collection = snapshot("collection");
-                        if (boolean_value(collection, "ready") && collection.contains("items") && collection["items"].is_array()) {
-                            std::size_t filtered = 0; int available = 0; bool known = true;
-                            const int selected_group = static_cast<int>(Number(state.desired.at("movement.collectGroup")));
-                            const auto& keyword = std::get<std::string>(state.desired.at("movement.collectKeyword"));
-                            const bool only_available = std::get<bool>(state.desired.at("movement.collectAvailable"));
-                            for (const auto& item : collection["items"]) {
-                                const int availability = collection_available(item); if (availability < 0) known = false; else available += availability;
-                                if (collection_matches(item, selected_group, keyword, only_available)) ++filtered;
-                            }
-                            if (known) { char summary[192]{}; std::snprintf(summary, sizeof(summary), "全图共 %zu 个点位 · 可收集 %d 个 · 当前筛选 %zu 个（支持热键连续瞬移下一目标）", collection["items"].size(), available, filtered); menu::SmallText(summary, menu::muted); }
-                        }
-                        if (extensions && ImGui::CollapsingHeader("雷达设置（扩展）")) {
-                            number("radar.category", "目标类别（1 蛋 / 2 特殊 / 3 全部）", "%.0f");
-                            toggle("radar.autoTp", "传送到最近结果"); action("radar.scan", "雷达扫描", false); action("radar.results", "读取雷达结果", false);
-                        }
-                    }
-                    { menu::Card card("tp_col_list", "收集点列表（按距离排序）"); const auto& collection = snapshot("collection");
-                        if (!collection.contains("items") || collection["items"].empty()) {
-                            if (collection.value("scanning", false)) menu::SmallText("正在扫描当前地图...");
-                            else menu::SmallText(connected ? "暂未扫描到目标，请点击「扫描全图」" : "进入大世界后自动扫描当前地图全部收集点", menu::muted);
-                        }
-                        else {
-                            std::vector<const Json*> filtered;
-                            const int group = static_cast<int>(Number(state.desired.at("movement.collectGroup")));
-                            const auto& keyword = std::get<std::string>(state.desired.at("movement.collectKeyword"));
-                            const bool only_available = std::get<bool>(state.desired.at("movement.collectAvailable"));
-                            for (const auto& item : collection["items"]) {
-                                if (!collection_matches(item, group, keyword, only_available)) continue;
-                                filtered.push_back(&item);
-                            }
-                            std::stable_sort(filtered.begin(), filtered.end(), [](const Json* a, const Json* b) {
-                                auto distance = [](const Json& item) { return item.contains("distance") && item["distance"].is_number() ? item["distance"].get<double>() : std::numeric_limits<double>::infinity(); };
-                                return distance(*a) < distance(*b);
-                            });
-                            if (filtered.empty()) { menu::SmallText("当前筛选条件下没有匹配的点位", menu::muted); }
-                            else {
-                            ImGui::BeginChild("col_scroll", {0, 320 * scale}, ImGuiChildFlags_None, ImGuiWindowFlags_NoSavedSettings);
-                            ImGuiListClipper clipper; clipper.Begin(static_cast<int>(filtered.size()), 30 * scale);
-                            while (clipper.Step()) for (int row_index = clipper.DisplayStart; row_index < clipper.DisplayEnd; ++row_index) { const auto& item = *filtered[static_cast<std::size_t>(row_index)];
-                            ImGui::PushID(item.at("id").dump().c_str());
-                            const auto p = ImGui::GetCursorScreenPos(); const float width = std::min(card.Width(), ImGui::GetContentRegionAvail().x);
-                            const auto name = item.value("name", std::string()); const int category = static_cast<int>(integer_value(item, "group"));
-                            const bool special = category == 5 && name.starts_with("★");
-                            constexpr const char* markers[]{"", "[宝箱]", "[探索]", "[采集]", "[奇波蛋]", "[奇波]", "[传送点]", "[特殊]"};
-                            constexpr ImU32 marker_colors[]{0xFFCCBCB4u, 0xFF5CCBF8u, 0xFFF5D668u, 0xFF98E076u, 0xFFCA96F6u, 0xFF70B6FFu, 0xFFFFB28Au, 0xFF66A8F8u};
-                            const int marker_index = std::clamp(category, 0, 7);
-                            menu::SmallText(special ? "[★闪光]" : markers[marker_index], special ? IM_COL32(255, 215, 64, 255) : marker_colors[marker_index]); ImGui::SameLine();
-                            const bool dim = boolean_value(item, "completed") || (item.contains("active") && item["active"].is_boolean() && !item["active"].get<bool>()) || boolean_value(item, "visited");
-                            ImGui::PushStyleColor(ImGuiCol_Text, special ? IM_COL32(255, 224, 96, 255) : dim ? menu::muted : menu::text); ImGui::TextUnformatted(name.c_str()); ImGui::PopStyleColor();
-                            if (boolean_value(item, "completed")) { ImGui::SameLine(); menu::SmallText("已收集", menu::muted); }
-                            else if (boolean_value(item, "visited")) { ImGui::SameLine(); menu::SmallText("已传", menu::amber); }
-                            if (item.contains("distance") && item["distance"].is_number()) { char distance[40]{}; const double distance_value = item["distance"].get<double>(); std::snprintf(distance, sizeof(distance), distance_value >= 1000 ? "%.2f km" : "%.0f m", distance_value >= 1000 ? distance_value / 1000 : distance_value); ImGui::SameLine(); menu::SmallText(distance, menu::muted); }
-                            ImGui::SetCursorScreenPos(menu::Add(p, {width - 62 * scale, 0}));
-                            const auto world = integer_value(item, "worldId", integer_value(item, "world_id", integer_value(collection, "worldId", integer_value(collection, "world_id"))));
-                            ImGui::BeginDisabled(!connected || !world);
-                            if (menu::Button("传送", {56 * scale, 24 * scale})) state.ui_commands.push_back({{"type", "collection"}, {"action", "teleport"}, {"id", item.at("id")}, {"worldId", world}});
-                            ImGui::EndDisabled();
-                            ImGui::PopID();
-                            }
-                            ImGui::EndChild();
-                            }
-                        }
-                    }
+                    state.ui_collection_detail.rare = std::get<bool>(state.desired.at("ui.collectionOnlyRare"));
+                    menu::DrawCollection(snapshot("collection"), state.ui_overview_scene, state.ui_collection_detail,
+                        connected, {
+                            [&](Json command) { state.ui_commands.push_back(std::move(command)); },
+                            [&]() {
+                                state.desired.at("ui.collectionOnlyRare") = state.ui_collection_detail.rare;
+                                changed();
+                            },
+                        });
                 } else {
                     { menu::Card card("tp_map", "地图传送");
                         toggle("world.mapTeleportEnabled", "启用地图传送", false); toggle("world.mapTeleportClose", "传送后自动关闭大地图", false);
@@ -861,6 +774,17 @@ void Application::Draw() {
                     ImGui::Dummy({0, 6});
                     const auto path_utf8 = state.settings_path.u8string(); menu::SmallText(std::string(path_utf8.begin(), path_utf8.end()).c_str(), menu::muted);
                     if (!state.ui_configuration_status.empty()) menu::SmallText(state.ui_configuration_status.c_str(), menu::cyan); }
+                { menu::Card card("st_dev", "开发调试");
+                    if (menu::Button("运行 dev/debug.lua", {160 * scale, 32 * scale}, false)) {
+                        state.ui_commands.push_back(Json{{"type", "dev"}, {"action", "runDebugLua"}});
+                    }
+                    ImGui::Dummy({0, 4});
+                    const auto dev_path = (state.runtime_root / L"dev" / L"debug.lua").u8string();
+                    menu::SmallText(std::string(dev_path.begin(), dev_path.end()).c_str(), menu::muted);
+                    if (command_status.value("source", "") == "dev") {
+                        if (!command_error.empty()) menu::SmallText(command_error.c_str(), menu::red);
+                        else if (!command_result.empty()) menu::SmallText(command_result.c_str(), menu::cyan);
+                    } }
                 { menu::Card card("st_about", "关于");
                     auto value = [&](const char* label, const char* content, ImU32 color) {
                         const auto p = ImGui::GetCursorScreenPos(); menu::TextAt(p, label, menu::text);

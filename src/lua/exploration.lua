@@ -309,9 +309,9 @@ local function combatGuard(radius)
 end
 
 local PHASE1_TYPES = {
-  {num=24,  name="STP",                    label="星脉主传送点"},
-  {num=21,  name="TransferPointSmall",     label="传送锚点"},
-  {num=22,  name="TransferPointSecondary", label="区域传送点"},
+  {num=24,  name="STP",                    label="星脉主传送点", anchor=true},
+  {num=21,  name="TransferPointSmall",     label="传送锚点", anchor=true},
+  {num=22,  name="TransferPointSecondary", label="区域传送点", anchor=true},
   {num=301, name="SuYaDungeonEntry",       label="秘境入口"},
   {num=303, name="DungeonTransfer",        label="副本传送门"},
 }
@@ -352,7 +352,7 @@ local function scanTypesToRoute(map, city, types, isTp, originX, originY, origin
   if not (tableApi and tableApi.GetData) then
     return originX, originY, originZ, false, "World map table is unavailable"
   end
-  local sceneStore = G("L_SceneStore")
+  local transferUnlocks = isTp and G("__kibo_transfer_unlocks").read(city)
   local cands, ready, scanError = {}, true, nil
   for _, spec in ipairs(types) do
     local ok, err = pcall(function()
@@ -361,17 +361,18 @@ local function scanTypesToRoute(map, city, types, isTp, originX, originY, origin
       for i = 0, (tonumber(ids.Count) or 0) - 1 do
         local id = tonumber(ids[i])
         if id and id > 0 and not seenIds[id] then
-          local done = map:IsObjectComplete(id) == true
-          if not done and map.GetServerData then
+          local done
+          if spec.anchor then
+            done = transferUnlocks[id]
+          elseif map:IsObjectComplete(id) == true then
+            done = true
+          elseif map.GetServerData then
             local data = map:GetServerData(id)
             done = data and data.complete == true
           end
-          if not done and isTp and sceneStore and sceneStore.getPointIsUnlock then
-            done = sceneStore:getPointIsUnlock(id) == true
-          end
           if done then
             seenIds[id] = true
-          else
+          elseif not spec.anchor or done == false then
             local row = tableApi.GetData(id, city)
             local pos = row and row.Position
             if not pos then
@@ -392,7 +393,7 @@ local function scanTypesToRoute(map, city, types, isTp, originX, originY, origin
                 end)
                 cands[#cands + 1] = {id=id, phase=phaseNum, name=name, x=x, y=y, z=z,
                   playable=spec.playable == true, attack=spec.attack == true,
-                  isOculus=spec.num == 37, isTp=isTp}
+                  isOculus=spec.num == 37, isTp=isTp, anchor=spec.anchor == true}
                 seenIds[id] = true
               else
                 error("Invalid world map position for target " .. tostring(id))
@@ -672,6 +673,7 @@ function S.start(...)
 end
 
 local function completed(map, node)
+  if node.anchor then return G("__kibo_transfer_unlocks").read(S.city, node.id)[node.id] end
   if S.cur == node and S.units and #S.units > 0 then
     local helper = CS.Lens.Gameplay.Modules.Azur.PlayableUnitHelper
     if not helper then return false end
@@ -685,8 +687,7 @@ local function completed(map, node)
     local data = map:GetServerData(node.id)
     if data and data.complete == true then return true end
   end
-  local store = G("L_SceneStore")
-  return node.isTp and store and store.getPointIsUnlock and store:getPointIsUnlock(node.id) == true or false
+  return false
 end
 
 local function finishNode(success, t, reason)
@@ -838,7 +839,9 @@ local function tick(t)
         end
       end
       local index, node = S.idx + 1, S.route[S.idx + 1]
-      if completed(map, node) then S.idx = index; S.done = S.done + 1
+      local complete = completed(map, node)
+      if complete == nil then S.idx = index; S.skipped = S.skipped + 1
+      elseif complete then S.idx = index; S.done = S.done + 1
       else
         local dx = node.isOculus and node.x or node.x + 0.8
         local dy = node.isOculus and node.y or node.y + 0.5
@@ -860,7 +863,10 @@ local function tick(t)
   local closed = S.jengaClosedTarget
   if closed and closed.epoch == S.epoch and closed.node == node then S.jengaClosedTarget = nil
   else closed = nil end
-  if completed(map, node) then
+  local complete = completed(map, node)
+  if complete == nil then
+    finishNode(false, t, "传送点解锁状态未知"); return status(S.lastError)
+  elseif complete then
     if node.phase == 3 then combatGuard(40); sweepUnlockedChests(map, city, node.x, node.y, node.z, 24) end
     finishNode(true, t); return status()
   end
