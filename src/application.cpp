@@ -247,9 +247,19 @@ struct Application::Impl {
     float applied_ui_scale{};
     int ui_page{};
     std::atomic_int ui_data_page{};
+    std::atomic_bool ui_minimap_guide{false};
     int ui_teleport_page{};
     int ui_overview_scene{};
     menu::CollectionDetailSelection ui_collection_detail;
+    menu::MinimapRect ui_minimap{};
+    menu::MinimapTarget ui_minimap_target{};
+    bool minimap_lua_installed{};
+    ULONGLONG next_minimap_poll{};
+    ULONGLONG next_minimap_snapshot{};
+    ULONGLONG next_minimap_target_pick{};
+    ULONGLONG next_ui_capture{};
+    int last_ui_capture_page = -1;
+    bool was_menu_open{};
     ImVec2 ui_last_window_size{};
     std::array<double, 3> ui_position{};
     bool ui_position_valid{};
@@ -1009,22 +1019,31 @@ struct Application::Impl {
                 } else if (type == "collection" && action == "selectOverviewMap") {
                     game_snapshot::SelectExplorationMap(command.at("sceneId").get<int>());
                     next_selection_capture = 0;
+                    next_ui_capture = 0;
+                    next_minimap_snapshot = 0;
                 } else if (type == "collection" && action == "selectOverviewMetric") {
                     game_snapshot::SelectExplorationMetric(command.at("metric").get<int>());
                     next_selection_capture = 0;
+                    next_ui_capture = 0;
+                    next_minimap_snapshot = 0;
                 } else if (type == "collection" && action == "refreshExploration") {
                     game_snapshot::RefreshExplorationSnapshot();
                     next_selection_capture = 0;
+                    next_ui_capture = 0;
+                    next_minimap_snapshot = 0;
                 } else if (type == "collection" && action == "refresh") {
                     ResetModuleSchedules("utilities");
                     WakeModuleSchedules("utilities");
                     if (game_snapshot::RefreshCollection(api, lua, error)) result = "已开始扫描";
                     next_selection_capture = 0;
+                    next_ui_capture = 0;
+                    next_minimap_snapshot = 0;
                 } else if (type == "collection" && action == "teleport") {
                     game_snapshot::CollectionTarget point;
                     if (game_snapshot::ValidateCollectionTarget(api, command.at("id").get<int>(), command.at("worldId").get<int>(), point, error)) {
                         if (world_map::GroundTeleport(point.x, point.y, point.z, true, 200, error)) {
                             game_snapshot::MarkCollectionVisited(point.id, point.world_id);
+                            next_ui_capture = 0;
                             result = "已提交传送";
                         }
                     }
@@ -1042,6 +1061,20 @@ struct Application::Impl {
                         if (target == list.items.end()) error = "解密目标已不在当前地图列表中";
                         else if (world_map::GroundTeleport(target->x, target->y, target->z, true, 200, error)) result = "已提交传送";
                     } else if (world_puzzle::ActionForUnit(action, command.at("id").get<int>(), error)) result = "已提交";
+                } else if (type == "dev" && action == "runDebugLua") {
+                    const auto script_path = runtime_root / L"dev" / L"debug.lua";
+                    std::ifstream file(script_path, std::ios::binary);
+                    if (!file) {
+                        error = "未找到 dev/debug.lua";
+                    } else if (!lua_initialized) {
+                        error = "Lua 运行时尚未就绪";
+                    } else {
+                        std::string source((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+                        if (Evaluate(source, result, error)) {
+                            if (result.empty()) result = "执行成功";
+                            log(LogLevel::info, "dev/debug.lua: " + result);
+                        }
+                    }
                 } else error = "Unknown UI action";
             } catch (const std::exception& exception) { error = exception.what(); }
             UiCommandResult(type, error, result);
@@ -1076,13 +1109,114 @@ struct Application::Impl {
         }
     }
     void CaptureUi() {
-        if (renderer && !renderer->MenuVisible()) return;
-        const int page=ui_data_page.load(std::memory_order_acquire);
-        const bool all=!renderer;
+        const bool menu_open = !renderer || renderer->MenuVisible();
+        const bool guide_on = ui_minimap_guide.load(std::memory_order_acquire);
+        if (!menu_open && !guide_on) return;
+        const ULONGLONG now = GetTickCount64();
         std::array<double, 3> position{};
         std::string error;
         const bool valid = native_backend_ready[1] &&
             movement::GetPosition(position[0], position[1], position[2], error);
+        if (guide_on && now >= next_minimap_poll) {
+            next_minimap_poll = now + 500;
+            int check_id{}, check_play_id{}, check_metric{};
+            {
+                std::lock_guard lock(mutex);
+                if (ui_minimap_target.valid) {
+                    check_id = ui_minimap_target.id;
+                    check_play_id = ui_minimap_target.play_id;
+                    check_metric = ui_minimap_target.metric;
+                }
+            }
+            menu::MinimapRect rect{};
+            bool target_done = false;
+            std::string mm_out, mm_err;
+            static constexpr const char* kInstallMinimapPoll =
+                "if not rawget(_G,'__kibo_mm_poll') then "
+                "local go,cr,cs,ps "
+                "rawset(_G,'__kibo_mm_poll',function(tid,pid,metric) "
+                "local ok,res=pcall(function() "
+                "if not go or go:Equals(nil) then go=CS.UnityEngine.GameObject.Find('mapMask') cr=nil end "
+                "if not go or not go.activeInHierarchy then return '0' end "
+                "local sw=CS.UnityEngine.Screen.width local sh=CS.UnityEngine.Screen.height "
+                "if not (cr and cr[4]==sw and cr[5]==sh) then "
+                "local rt=go:GetComponent(typeof(CS.UnityEngine.RectTransform)) "
+                "local cv=go:GetComponentInParent(typeof(CS.UnityEngine.Canvas)) "
+                "local cam=cv and (cv.rootCanvas or cv).worldCamera or nil "
+                "if not cs then cs=CS.System.Array.CreateInstance(typeof(CS.UnityEngine.Vector3),4) end "
+                "rt:GetWorldCorners(cs) "
+                "local bl=CS.UnityEngine.RectTransformUtility.WorldToScreenPoint(cam,cs[0]) "
+                "local tr=CS.UnityEngine.RectTransformUtility.WorldToScreenPoint(cam,cs[2]) "
+                "cr={(bl.x+tr.x)*0.5,sh-(bl.y+tr.y)*0.5,math.abs(tr.x-bl.x)*0.5,sw,sh} end "
+                "local done=0 "
+                "if tid and tid>0 then "
+                "if metric==2 and pid and pid>0 then "
+                "if not ps then local ui=CS.Lens.Gameplay.UI "
+                "ps=xlua.get_generic_method(ui.StoreManager,'GetStore')(ui.PlayableStore)() end "
+                "if ps and ps:CheckIsCompleted(pid) then done=1 end "
+                "else "
+                "local map=CS.Lens.Gameplay.Modules.Azur.AzurWorld.service.map "
+                "if map then "
+                "if metric==10 or metric==11 then "
+                "if map:IsObjectComplete(tid) or not map:IsObjectActive(tid) then done=1 end "
+                "elseif metric~=5 then "
+                "if map:IsObjectComplete(tid) then done=1 end "
+                "end end end end "
+                "return string.format('1|%.1f|%.1f|%.1f|%d',cr[1],cr[2],cr[3],done) "
+                "end) return ok and res or '0' end) end";
+            if (!minimap_lua_installed) {
+                std::string init_out, init_err;
+                if (lua.Evaluate(kInstallMinimapPoll, init_out, init_err)) minimap_lua_installed = true;
+            }
+            const std::string call_script = "local f=rawget(_G,'__kibo_mm_poll') return f and f(" +
+                std::to_string(check_id) + "," + std::to_string(check_play_id) + "," +
+                std::to_string(check_metric) + ") or '0'";
+            if (lua.Evaluate(call_script, mm_out, mm_err) && mm_out.starts_with("1|")) {
+                float cx{}, cy{}, r{};
+                int done_flag{};
+                if (sscanf_s(mm_out.c_str() + 2, "%f|%f|%f|%d", &cx, &cy, &r, &done_flag) >= 3 && r > 10.0f) {
+                    rect = {true, cx, cy, r};
+                    target_done = (done_flag == 1);
+                }
+            }
+            std::lock_guard lock(mutex);
+            ui_minimap = rect;
+            if (target_done && check_id > 0) {
+                const auto cit = ui_snapshot.find("collection");
+                if (cit != ui_snapshot.end() && cit->is_object()) {
+                    menu::MarkMinimapTargetCompleted(*cit, check_metric, check_id);
+                    ui_minimap_target = menu::FindNearestMinimapTarget(*cit, ui_collection_detail, position, valid);
+                }
+            }
+        }
+        if (!menu_open) {
+            was_menu_open = false;
+            std::lock_guard lock(mutex);
+            ui_position = position;
+            ui_position_valid = valid;
+            if (now >= next_minimap_target_pick) {
+                next_minimap_target_pick = now + 400;
+                const auto cit = ui_snapshot.find("collection");
+                if (cit != ui_snapshot.end() && cit->is_object()) {
+                    ui_minimap_target = menu::FindNearestMinimapTarget(*cit, ui_collection_detail, ui_position, ui_position_valid);
+                } else {
+                    ui_minimap_target = {};
+                }
+            }
+            return;
+        }
+        const bool just_opened = !was_menu_open;
+        was_menu_open = true;
+        const int page=ui_data_page.load(std::memory_order_acquire);
+        if (!just_opened && now < next_ui_capture && page == last_ui_capture_page) {
+            std::lock_guard lock(mutex);
+            ui_position = position;
+            ui_position_valid = valid;
+            return;
+        }
+        next_ui_capture = (page == 6) ? (std::numeric_limits<ULONGLONG>::max)() : (now + 1500);
+        last_ui_capture_page = page;
+        const bool all=!renderer;
         auto snapshot = all||page==6||page==7 ? game_snapshot::Capture(api,lua,all||page==6) : Json::object();
         const auto* aura = FindModule("aura");
         snapshot["aura"] = Json{{"active", aura_wanted}, {"countsKnown", aura_counts_known || (aura && aura->available)},
@@ -1130,6 +1264,12 @@ struct Application::Impl {
         ui_position = position;
         ui_position_valid = valid;
         for (auto it = snapshot.begin(); it != snapshot.end(); ++it) ui_snapshot[it.key()] = std::move(it.value());
+        if (guide_on) {
+            const auto cit = ui_snapshot.find("collection");
+            if (cit != ui_snapshot.end() && cit->is_object()) {
+                ui_minimap_target = menu::FindNearestMinimapTarget(*cit, ui_collection_detail, ui_position, ui_position_valid);
+            }
+        }
     }
     void StopGame(ULONGLONG now) {
         if (now < next_stop_attempt) return;
@@ -1417,7 +1557,7 @@ std::string Application::DetectedClientRegion() const {
     if (id.starts_with("jp")) return "jp";
     return "unknown";
 }
-void Application::SetLogSink(LogSink sink) noexcept { impl_->log = sink; }
+void Application::SetLogSink(LogSink sink) noexcept { impl_->log = sink; game_snapshot::SetLogSink(sink); }
 void Application::SetStopHandler(void (*handler)(void*), void* context) {
     std::lock_guard lock(impl_->mutex);
     impl_->stop_handler = handler;

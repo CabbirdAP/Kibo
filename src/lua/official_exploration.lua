@@ -305,14 +305,14 @@ local function readConfiguration(game, filters, sceneId, mapId, revision, collec
       end
     end
   end
-  local function addDetail(metric, id, areaId, name, tag, entryId, kind, candidate, teleportId)
+  local function addDetail(metric, id, areaId, name, tag, entryId, kind, candidate, teleportId, playId)
     if not collectPoints or not metric or not id or not areaId then return end
     local key = table.concat({metric,kind,id}, ":")
     if detailKeys[key] then return end
     detailKeys[key] = true
     details[#details + 1] = {
       metric=metric, id=id, areaId=areaId, name=name, tag=tag,
-      entryId=entryId, kind=kind, candidate=candidate, teleportId=teleportId
+      entryId=entryId, kind=kind, candidate=candidate, teleportId=teleportId, playId=playId
     }
   end
 
@@ -377,19 +377,36 @@ local function readConfiguration(game, filters, sceneId, mapId, revision, collec
                   not skipChallenge and
                   (instance.isstory == false or tonumber(instance.isstory) == 0) and
                   hasCatalogArea(game, sceneId, instance.worldAreaIds, areaId) then
+                local itemName = name
                 local tag
+                local kind = "object"
+                local playId
                 if metric == "puzzles" then
                   local ok, label = pcall(function()
                     local csRow = CS and CS.Azur and CS.Azur.Gameplay and CS.Azur.Gameplay.Table
                       and CS.Azur.Gameplay.Table.TDWorldSpawnerTable
                       and CS.Azur.Gameplay.Table.TDWorldSpawnerTable.GetData(spawnerId, false)
-                    if csRow and csRow.name then return csRow.name.value end
+                    if not csRow then return nil end
+                    if csRow.name and type(csRow.name.value) == "string" and csRow.name.value ~= "" then
+                      return csRow.name.value
+                    end
+                    local fallbackNames = {[999006]="落叶堆"}
+                    if fallbackNames[spawnerId] then return fallbackNames[spawnerId] end
+                    local eleNames = {[1]="火",[2]="风",[3]="地",[4]="木",[5]="冰",[6]="水",[7]="雷",[8]="光",[9]="暗"}
+                    local otNames = {[18]="解谜宝箱",[161]="属性解谜",[162]="息灵解谜"}
+                    local ele = eleNames[tonumber(csRow.scanEleType) or 0]
+                    local base = otNames[tonumber(csRow.objectType) or 0] or "奇波解谜"
+                    return ele and (ele .. "系" .. base) or base
                   end)
-                  tag = ok and type(label) == "string" and label ~= "" and label or "类型未知"
+                  local resolved = ok and type(label) == "string" and label ~= "" and label or "奇波解谜"
+                  itemName = resolved
+                  tag = resolved
                 elseif metric == "challenges" then
+                  kind = "challenge"
+                  playId = positiveId(world.getExpandId and world:getExpandId(instance) or instance.expandId)
                   tag = (ptype and (challengeTypeLabels[ptype] or ("玩法 #" .. ptype))) or "探索挑战"
                 end
-                addDetail(metric, objectId, areaId, name, tag, entryId, "object", false, objectId)
+                addDetail(metric, objectId, areaId, itemName, tag, entryId, kind, false, objectId, playId)
               end
               total = total + 1
               if areaTotal ~= nil and exploreType == 7 and not skipChallenge then
@@ -516,6 +533,15 @@ local function csExploreStore()
   return ok and store or nil
 end
 
+local function csPlayableStore()
+  local ok, store = pcall(function()
+    local ui = CS and CS.Lens and CS.Lens.Gameplay and CS.Lens.Gameplay.UI
+    if not (ui and ui.StoreManager and ui.PlayableStore and xlua and xlua.get_generic_method) then return nil end
+    return xlua.get_generic_method(ui.StoreManager, "GetStore")(ui.PlayableStore)()
+  end)
+  return ok and store or nil
+end
+
 local function exploreInfo(csStore, sceneId)
   if not csStore then return nil end
   local ok, info = pcall(csStore.GetExploreInfo, csStore, sceneId)
@@ -532,14 +558,24 @@ local function progress(csStore, entry)
   if entry.category == 4 and type(complete) == "boolean" then done = complete and 1 or 0 end
   if done == nil then done = complete == true and 1 or 0 end
   if done ~= 0 then done = positiveId(done) end
-  return done, type(complete) == "boolean" and complete or (done and done > 0)
+  local isComplete
+  if entry.areaTotal == 1 then
+    isComplete = (complete == true) or (done ~= nil and done > 0)
+  elseif type(complete) == "boolean" then
+    isComplete = complete
+  else
+    isComplete = (done ~= nil and done > 0)
+  end
+  return done, isComplete
 end
 
 local function addMetric(overview, entry, done, complete)
   if not entry.metric then return end
   local stat = overview[entry.metric] or {count = 0, total = 0}
   local count = done
-  if entry.areaTotal == 1 and type(complete) == "boolean" then count = complete and 1 or 0 end
+  if entry.areaTotal == 1 then
+    count = (complete == true or (done ~= nil and done > 0)) and 1 or 0
+  end
   local areaTotal = entry.areaTotal
   if count and areaTotal and count > areaTotal then areaTotal = count end
   stat.count = stat.count and count and stat.count + count or nil
@@ -575,6 +611,7 @@ end
 
 local function detailSnapshot(sceneId, metric, rows, missions, objects)
   local out, unlocks, markNames = {}, {}, {}
+  local playableStore = metric == "challenges" and csPlayableStore() or nil
   if metric == "waypoints" then
     local transfers = rawget(_G, "__kibo_transfer_unlocks")
     if transfers then unlocks = transfers.read(sceneId) end
@@ -598,6 +635,21 @@ local function detailSnapshot(sceneId, metric, rows, missions, objects)
           elseif type(objects[item.id]) == "boolean" then done = objects[item.id]
           elseif mission and type(mission.complete) == "boolean" then done = mission.complete end
         end
+      elseif item.kind == "challenge" then
+        if playableStore and item.playId then
+          local okC, val = pcall(playableStore.CheckIsCompleted, playableStore, item.playId)
+          if okC and type(val) == "boolean" then
+            done = val
+          else
+            local okF, fval = pcall(playableStore.CheckIsFinish, playableStore, item.playId)
+            if okF and type(fval) == "boolean" then done = fval end
+          end
+        end
+        if type(done) ~= "boolean" then
+          local mission = missions[item.entryId]
+          if mission and mission.complete == true then done = true
+          else done = objects[item.id] end
+        end
       elseif item.kind == "object" and not item.candidate then
         local mission = missions[item.entryId]
         if mission and mission.complete == true then done = true
@@ -616,10 +668,10 @@ local function detailSnapshot(sceneId, metric, rows, missions, objects)
       end
       local name = markNames[item.id]
       if type(name) ~= "string" or name == "" then name = item.name end
-      out[#out + 1] = string.format('{"id":%d,"area_id":%d,"name":%s,"tag":%s,"completed":%s,"candidate":%s,"teleport_id":%s}',
+      out[#out + 1] = string.format('{"id":%d,"area_id":%d,"name":%s,"tag":%s,"completed":%s,"candidate":%s,"teleport_id":%s,"play_id":%s}',
         item.id, item.areaId, quote(name), jsonText(item.tag),
         type(done) == "boolean" and tostring(done) or "null", item.candidate and "true" or "false",
-        jsonNumber(item.teleportId))
+        jsonNumber(item.teleportId), jsonNumber(item.playId))
     end
   end
   return '{"metric":' .. quote(metric) .. ',"items":[' .. table.concat(out, ",") .. ']}'

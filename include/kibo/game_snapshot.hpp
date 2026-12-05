@@ -1,10 +1,12 @@
 #pragma once
+#include "kibo/log.hpp"
 #include <nlohmann/json.hpp>
 #include <map>
 #include <string>
 
 namespace kibo { class Il2cpp; class LuaBridge; }
 namespace kibo::game_snapshot {
+void SetLogSink(LogSink sink) noexcept;
 // These entry points run only on the verified Unity game thread. Their returned
 // JSON contains native values; Render must consume a published copy of it.
 nlohmann::json Capture(Il2cpp& api, const LuaBridge& lua, bool collect_map = true);

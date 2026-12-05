@@ -3,7 +3,28 @@
 void Application::Draw() {
     try {
         auto& state = *impl_;
-        if (state.gameplay_active.load(std::memory_order_acquire)) movement::Draw();
+        if (state.gameplay_active.load(std::memory_order_acquire)) {
+            movement::Draw();
+            menu::MinimapTarget target_copy;
+            std::array<double, 3> pos_copy{};
+            bool pos_valid = false;
+            menu::MinimapRect mm_copy{};
+            bool draw_guide = false;
+            {
+                std::lock_guard lock(state.mutex);
+                draw_guide = state.ui_collection_detail.minimap_guide;
+                state.ui_minimap_guide.store(draw_guide, std::memory_order_release);
+                if (draw_guide && state.ui_minimap.active && state.ui_position_valid && state.ui_minimap_target.valid) {
+                    target_copy = state.ui_minimap_target;
+                    pos_copy = state.ui_position;
+                    pos_valid = state.ui_position_valid;
+                    mm_copy = state.ui_minimap;
+                }
+            }
+            if (draw_guide && target_copy.valid && mm_copy.active && pos_valid) {
+                menu::DrawMinimapGuide(target_copy, pos_copy, pos_valid, mm_copy);
+            }
+        }
         const bool visible = !state.renderer || state.renderer->MenuVisible();
         state.ui_data_page.store(visible?state.ui_page:-1,std::memory_order_release);
         state.text_input_active.store(visible && ImGui::GetIO().WantTextInput, std::memory_order_release);
@@ -753,6 +774,17 @@ void Application::Draw() {
                     ImGui::Dummy({0, 6});
                     const auto path_utf8 = state.settings_path.u8string(); menu::SmallText(std::string(path_utf8.begin(), path_utf8.end()).c_str(), menu::muted);
                     if (!state.ui_configuration_status.empty()) menu::SmallText(state.ui_configuration_status.c_str(), menu::cyan); }
+                { menu::Card card("st_dev", "开发调试");
+                    if (menu::Button("运行 dev/debug.lua", {160 * scale, 32 * scale}, false)) {
+                        state.ui_commands.push_back(Json{{"type", "dev"}, {"action", "runDebugLua"}});
+                    }
+                    ImGui::Dummy({0, 4});
+                    const auto dev_path = (state.runtime_root / L"dev" / L"debug.lua").u8string();
+                    menu::SmallText(std::string(dev_path.begin(), dev_path.end()).c_str(), menu::muted);
+                    if (command_status.value("source", "") == "dev") {
+                        if (!command_error.empty()) menu::SmallText(command_error.c_str(), menu::red);
+                        else if (!command_result.empty()) menu::SmallText(command_result.c_str(), menu::cyan);
+                    } }
                 { menu::Card card("st_about", "关于");
                     auto value = [&](const char* label, const char* content, ImU32 color) {
                         const auto p = ImGui::GetCursorScreenPos(); menu::TextAt(p, label, menu::text);
