@@ -66,17 +66,6 @@ if(MSVC)
     target_compile_options(kibo_collection_ui PRIVATE /utf-8 /EHsc /Zc:threadSafeInit-)
 endif()
 
-add_executable(kibo_ui_preview WIN32 EXCLUDE_FROM_ALL tools/ui_preview/main.cpp)
-set_target_properties(kibo_ui_preview PROPERTIES OUTPUT_NAME KiboUiPreview)
-target_compile_definitions(kibo_ui_preview PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX UNICODE _UNICODE)
-target_compile_options(kibo_ui_preview PRIVATE $<$<CXX_COMPILER_ID:MSVC>:/utf-8>)
-target_link_libraries(kibo_ui_preview PRIVATE kibo_collection_ui d3d11 dxgi user32)
-add_custom_command(TARGET kibo_ui_preview POST_BUILD
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different
-        "${CMAKE_CURRENT_SOURCE_DIR}/launcher/assets/fonts/NotoSansCJKsc-Regular.ttf"
-        "$<TARGET_FILE_DIR:kibo_ui_preview>/NotoSansCJKsc-Regular.ttf"
-    VERBATIM)
-
 add_library(kibo_payload SHARED
     src/compat/bootstrap.cpp src/compat/manual_map_exception.cpp "${CMAKE_CURRENT_BINARY_DIR}/generated/product.rc"
     src/il2cpp.cpp src/lua_bridge.cpp src/native_hooks.cpp src/log.cpp src/telemetry.cpp

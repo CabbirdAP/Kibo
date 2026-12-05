@@ -109,18 +109,6 @@ cmake --install .build/windows-vs2022 --config RelWithDebInfo --prefix dist --co
 
 启动器由 `launcher/` 中的源码一起编译，手工映射实现沿用 Cabbird 原始源码。安装时一并复制默认配置、中文语言包和字体。
 
-### 独立菜单预览
-
-在仓库根目录运行：
-
-```powershell
-.\tools\preview_ui.ps1
-```
-
-脚本只增量构建并打开 `KiboUiPreview.exe`，预览「传送 → 大世界收集」页面。窗口可切换地图配置汇总、等待同步和读取失败三种状态。传送按钮只更新预览窗口内的标记。
-
-在 `src/menu_collection.cpp` 调整布局，关闭预览窗口后重新运行脚本。参数 `-BuildOnly` 只构建，`-BuildDirectory` 可选择已有的 Visual Studio x64 构建目录。
-
 ## ⚙️ 自动构建与发布
 
 GitHub Actions 沿用 Cabbird 的 Windows 流程。推送代码或提交 PR 后，工作流会编译并上传运行文件；推送 `v1.0.0` 这样的版本标签后，自动生成更新日志、打包并发布 Release，调试符号单独保存在 Actions 产物中。仅修改 Markdown 文档时跳过构建。
