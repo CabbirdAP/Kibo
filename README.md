@@ -28,6 +28,11 @@
 
 ---
 
+> [!WARNING]
+> **停止维护公告：请前往使用 [Cabbird](https://github.com/CabbirdAP/Cabbird)**
+>
+> **[Cabbird](https://github.com/CabbirdAP/Cabbird)** 现已完整包含 Kibo 的全部功能，并保持持续更新与适配。**Kibo 即日起不再维护**，后续新功能、修复及游戏版本适配均在 Cabbird 中提供，请大家直接迁移使用 **[Cabbird](https://github.com/CabbirdAP/Cabbird)**！
+
 ## 🙏 特别鸣谢
 
 **[Cabbird 开发团队](https://github.com/CabbirdAP/Cabbird)** 脱掉 [ElainaAL/ElainaAP](https://github.com/ElainaAL/ElainaAP) 的 VMProtect 壳并反编译，顺手修了一堆坑、补全完善，就有了现在的 Kibo。
