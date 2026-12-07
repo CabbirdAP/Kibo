@@ -267,7 +267,8 @@ local function veinCandidateList()
   end)
 
   local out, seen = {}, {}
-  local sceneStore = G("L_SceneStore")
+  local transferUnlocks = G("__kibo_transfer_unlocks").read(city)
+  local unknown = false
   for _, vt in ipairs(VEIN_TYPES) do
     pcall(function()
       local otype = (enum and enum[vt.name]) or vt.num
@@ -276,15 +277,7 @@ local function veinCandidateList()
         local id = tonumber(ids[i])
         if id and id > 0 and not seen[id] then
           seen[id] = true
-          local unlocked = false
-          if map:IsObjectComplete(id) then unlocked = true end
-          local sd = map:GetServerData(id)
-          if sd and sd.complete == true then unlocked = true end
-          pcall(function()
-            if sceneStore and sceneStore.getPointIsUnlock
-               and sceneStore:getPointIsUnlock(id) then unlocked = true end
-          end)
-          if not unlocked then
+          if transferUnlocks[id] == false then
             local pos
             pcall(function()
               local row = tableApi and tableApi.GetData(id, city)
@@ -298,13 +291,15 @@ local function veinCandidateList()
               end
               out[#out + 1] = {id = id, x = tonumber(pos.x), y = tonumber(pos.y), z = tonumber(pos.z), d2 = d2}
             end
+          elseif transferUnlocks[id] == nil then
+            unknown = true
           end
         end
       end
     end)
   end
   table.sort(out, function(a, b) return a.d2 < b.d2 end)
-  return out, city, map, world
+  return out, city, map, world, unknown
 end
 
 local function veinMoveTo(world, node)
@@ -388,8 +383,7 @@ function S.begin()
             local req, reason = nil, nil
             if ss then
               if looksLikeVein(p.text) and S.vein == nil then
-                local vlist, city, map, world
-                local okv = pcall(function() vlist, city, map, world = veinCandidateList() end)
+                local okv, vlist, city, map, world, unknown = pcall(veinCandidateList)
                 if okv and vlist and #vlist > 0 then
                   S.task_id, S.node_id, S.index = ctx.task_id, ctx.node_id, cand.index
                   S.name = ctx.name
@@ -401,7 +395,9 @@ function S.begin()
                   veinDiscover(vlist[1])
                   return "VEIN|激活星脉 1/" .. tostring(#vlist)
                 end
-                reason = "当前场景没有未解锁星脉节点"
+                reason = (not okv or unknown)
+                  and "当前场景部分星脉节点的解锁状态未知"
+                  or "当前场景没有未解锁星脉节点"
               else
                 reason = ss
               end

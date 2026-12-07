@@ -866,7 +866,7 @@ void RefreshMap() {
         for(int i=0;i<total;++i) {
             int id=Value<int>(item,list.Get(),{&i});
             if(id<=0 || !seen.insert(id).second) continue;
-            const bool complete=Value<bool>("map.complete",map,{&id}),active=Value<bool>("map.active",map,{&id});
+            const bool complete=group!=6 && Value<bool>("map.complete",map,{&id}),active=Value<bool>("map.active",map,{&id});
             Root row(Call("map.row",nullptr,{&id,&city}));Vec3 position{};int spawner{};
             if(row.Get() && Value<int>("map.rowId",row.Get())==id && Value<int>("map.city",row.Get())==city) {
                 position=Value<Vec3>("map.position",row.Get());
@@ -933,10 +933,16 @@ std::string CollectNext() {
     next_map=0;RefreshMap();std::vector<MapMark> candidates=map_marks;
     if(!collect_group || collect_group==5) AppendCollectionCreatures(candidates);
     if(!collect_group || collect_group==5) MergeCollectionExtras(candidates,map_world);
+    const auto transfer_unlocks=!collect_group || collect_group==6 ?
+        game_snapshot::ReadTransferUnlocks(*api,map_world) : std::map<int,bool>{};
     const auto player=PlayerNow();const auto origin=Value<Vec3>("movement.position",player.movement);
     const auto needle=Lower(collect_keyword);const MapMark* selected{};float nearest=std::numeric_limits<float>::infinity();
     for(const auto& entry:candidates) {
-        if(collect_visited[map_world].contains(entry.id) || (collect_group && entry.group!=collect_group) || (collect_available && (entry.complete || !entry.active))) continue;
+        if(collect_visited[map_world].contains(entry.id) || (collect_group && entry.group!=collect_group)) continue;
+        if(entry.group==6) {
+            const auto unlock=transfer_unlocks.find(entry.id);
+            if(unlock==transfer_unlocks.end() || (collect_available && (unlock->second || !entry.active))) continue;
+        } else if(collect_available && (entry.complete || !entry.active)) continue;
         if(!needle.empty() && Lower(entry.label).find(needle)==std::string::npos && std::to_string(entry.id).find(needle)==std::string::npos) continue;
         const float x=entry.position.x-origin.x,y=entry.position.y-origin.y,z=entry.position.z-origin.z;
         const float distance=x*x+y*y+z*z;

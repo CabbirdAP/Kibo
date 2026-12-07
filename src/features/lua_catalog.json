@@ -9,6 +9,16 @@
   },
   "modules": [
     {
+      "name": "official_exploration",
+      "initialize": true,
+      "gate": "none"
+    },
+    {
+      "name": "transfer_unlocks",
+      "initialize": true,
+      "gate": "none"
+    },
+    {
       "name": "aura",
       "initialize": true,
       "apply": "if not ${aura.enabled} then return __kibo_aura.stop() end return \"ok\"",
@@ -27,7 +37,8 @@
       "initialize": true,
       "stop": "return __kibo_exp.stop()",
       "dependencies": [
-        "aura"
+        "aura",
+        "transfer_unlocks"
       ],
       "gate": "focus",
       "stopResultAction": "explorationStop"
@@ -48,6 +59,7 @@
     {
       "name": "tasks",
       "initialize": true,
+      "dependencies": ["transfer_unlocks"],
       "stop": "return __kibo_task.stop()",
       "api": [
         "begin()",

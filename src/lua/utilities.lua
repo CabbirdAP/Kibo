@@ -193,11 +193,16 @@ function S.radarScan(category, autoTp)
           local pos = nil
           pcall(function() pos = item.pos or item.Pos end)
           if not pos then return end
-          local wx, wy, wz
-          local okC, v = pcall(function() return CS.ProtoHelper.ToClientPos(pos) end)
-          if okC and v and tonumber(v.x) then
-            wx, wy, wz = tonumber(v.x), tonumber(v.y), tonumber(v.z)
-          else
+          local wx, wy, wz = 0, 0, 0
+          local converted = false
+          if type(pos) == "userdata" then
+            local okC, v = pcall(function() return CS.ProtoHelper.ToClientPos(pos) end)
+            if okC and v and tonumber(v.x) and (math.abs(tonumber(v.x)) > 0.01 or math.abs(tonumber(v.y) or 0) > 0.01 or math.abs(tonumber(v.z) or 0) > 0.01) then
+              wx, wy, wz = tonumber(v.x), tonumber(v.y) or 0, tonumber(v.z) or 0
+              converted = true
+            end
+          end
+          if not converted then
             wx = (tonumber(pos.x) or 0) / scale
             wy = (tonumber(pos.y) or 0) / scale
             wz = (tonumber(pos.z) or 0) / scale

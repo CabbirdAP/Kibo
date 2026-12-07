@@ -145,7 +145,7 @@ inline bool ChoiceButton(const char* label, ImVec2 size, bool selected, float ro
 }
 
 // The byte storage must outlive the atlas (RenderBridge::State owns it).
-inline void InstallFonts(void* bytes, int length) {
+inline void InstallFonts(void* bytes, int length, float rasterizer_density = 1.0f) {
     if (!bytes || length <= 0) return;
     auto& io = ImGui::GetIO();
     io.Fonts->TexDesiredWidth = 4096;
@@ -156,6 +156,7 @@ inline void InstallFonts(void* bytes, int length) {
         config.OversampleV = 1;
         config.PixelSnapH = true;
         config.RasterizerMultiply = 1.06f;
+        config.RasterizerDensity = rasterizer_density;
         std::snprintf(config.Name, sizeof(config.Name), "Kibo %gpx", font_sizes[i]);
         auto* font = io.Fonts->AddFontFromMemoryTTF(bytes, length, font_sizes[i], &config,
             original_glyph_ranges);
