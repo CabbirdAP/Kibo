@@ -699,7 +699,8 @@ bool esp_hp{},esp_toughness{},esp_shiny{};
 bool esp_chests{},esp_teleport{};
 struct MapMark { Vec3 position; int group{}; std::string label; int id{}; bool complete{},active{true}; int extra_id{}; };
 std::vector<MapMark> map_marks; int map_world{}; ULONGLONG next_map{};
-std::map<int,std::set<int>> collect_visited;int collect_group{};bool collect_available{true};std::string collect_keyword;
+std::map<int,std::set<int>> collect_visited;int collect_group{};
+int collect_target_id{};bool collect_available{true};std::string collect_keyword;
 struct CollectionExtras {
     int world{};
     std::vector<CollectionExtra> records;
@@ -954,6 +955,7 @@ std::string CollectNext() {
         target={static_cast<float>(x),static_cast<float>(y),static_cast<float>(z)};
     }
     if(!world_map::GroundTeleport(target.x,target.y,target.z,true,200,error)) Fail(error);
+    collect_target_id = selected->id;
     collect_visited[map_world].insert(selected->id);
     if(selected->extra_id) collect_visited[map_world].insert(selected->extra_id);
     return selected->label+" ("+std::to_string(selected->id)+")";
@@ -1009,7 +1011,7 @@ void ApplyEsp() {
     frame.width=static_cast<float>(Value<int>("camera.width",camera.Get()));
     frame.height=static_cast<float>(Value<int>("camera.height",camera.Get()));
     frame.lines=esp_lines; frame.boxes=esp_boxes;
-    if(esp_monsters) CollectEsp(frame,camera.Get(),player,"entities.monsters",IM_COL32(255,105,105,255));
+    if(esp_monsters || esp_shiny) CollectEsp(frame,camera.Get(),player,"entities.monsters",IM_COL32(255,105,105,255));
     if(esp_items) CollectEsp(frame,camera.Get(),player,"entities.items",IM_COL32(100,220,190,255));
     if(esp_chests || esp_items || esp_teleport) CollectMapEsp(frame,camera.Get(),player);
     const auto now=GetTickCount64();
@@ -1178,6 +1180,15 @@ void BindRuntimeMetadata() {
 }
 }
 
+bool CollectionTargetCleared() {
+    if (!collect_target_id) return true;
+    RefreshMap();
+    for (const auto& entry : map_marks) {
+        if (entry.id == collect_target_id) return entry.complete || !entry.active;
+    }
+    return true;
+}
+
 bool Initialize(Il2cpp& context,std::string& error) {
     if(initialized && api!=&context) {error="Stop movement before replacing its IL2CPP runtime";return false;}
     api=&context;
@@ -1229,7 +1240,7 @@ bool Set(std::string_view key,double value,std::string& error) {
         else if(key=="hideUi") { if(on) {try {ApplyUi();} catch(...) {RestoreUi();throw;}} else RestoreUi(); hide_ui=on; }
         else if(key=="customUid") { if(on) {try {EnableUid();if(!uid_on)ApplyUid();else RefreshUidLabels();} catch(...) {RestoreUid();throw;}} else RestoreUid(); uid_on=on; }
         else if(key=="esp") { if(on) ApplyEsp(); else {rendered_entities.clear();renderer_type.Reset();std::scoped_lock lock(display_mutex);display={};} esp_on=on; }
-        else if(key=="espRange") { Require(value>=1 && value<=500,"ESP range must be 1..500");esp_range=static_cast<float>(value); }
+        else if(key=="espRange") { Require(value>=1 && value<=1000,"ESP range must be 1..1000");esp_range=static_cast<float>(value); }
         else if(key=="espMonsters") esp_monsters=on;
         else if(key=="espItems") esp_items=on;
         else if(key=="espBox") esp_boxes=on;

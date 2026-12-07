@@ -39,7 +39,9 @@ float range{10},interval{0.5f};unsigned budget{3};ULONGLONG next_tick{};
 constexpr std::array<std::string_view,8> keys{"material","pet","currency","building","egg","equipment","quest","tool"};
 constexpr std::array<std::string_view,8> enum_names{"CommonItem","Pet","Currency","HomeBuilding","PetEgg","Accessory","TaskItem","CollectionTool"};
 std::array<bool,8> filters{true,false,true,false,false,true,false,true};
-std::array<int,8> item_types{},chest_world_types{};std::array<int,2> chest_direct{};std::array<int,3> chest_classified{};int book_type{},voice_type{},click_reason{},normal_interact{},last_world{};
+std::array<int,8> item_types{},chest_world_types{};std::array<int,2> chest_direct{};std::array<int,3> chest_classified{};
+std::size_t chest_direct_count{2},chest_classified_count{3},chest_world_type_count{8};
+int book_type{},voice_type{},click_reason{},normal_interact{},last_world{};
 std::map<int,int> item_categories;
 std::map<int,ULONGLONG> item_due,book_due,lua_exclude_due;std::set<int> lua_active_ids;
 void* item_class{};void* world_data_class{};void* net_ignore_field{};
@@ -157,14 +159,15 @@ unsigned Interactions(Obj* map,Vec3 position,ULONGLONG now){
         bool selected=pick_books&&can_trigger&&(type==book_type||type==voice_type);
         if(selected&&type==voice_type&&action.Get()&&Read<bool>(action.Get(),"m_Played","System.Boolean"))selected=false;
         int worldmap=0;
-        const bool direct=std::find(chest_direct.begin(),chest_direct.end(),type)!=chest_direct.end();
-        const bool classified=std::find(chest_classified.begin(),chest_classified.end(),type)!=chest_classified.end();
+        const bool direct=std::find(chest_direct.begin(),chest_direct.begin()+static_cast<std::ptrdiff_t>(chest_direct_count),type)!=chest_direct.begin()+static_cast<std::ptrdiff_t>(chest_direct_count);
+        const bool classified=std::find(chest_classified.begin(),chest_classified.begin()+static_cast<std::ptrdiff_t>(chest_classified_count),type)!=chest_classified.begin()+static_cast<std::ptrdiff_t>(chest_classified_count);
         if(pick_chests&&(direct||classified)){
             Root host(action.Get()?Call("actionHost",action.Get()):nullptr);Root entity(host.Get()?Call("hostEntity",host.Get()):nullptr);Root data(entity.Get()?Ref(entity.Get(),"worldData"):nullptr);
             if(data.Get()){
                 worldmap=Read<int>(data.Get(),"<worldMapId>k__BackingField","System.Int32");
                 const int world_type=Read<int>(data.Get(),"<worldType>k__BackingField","@enum32");
-                selected=direct||std::find(chest_world_types.begin(),chest_world_types.end(),world_type)!=chest_world_types.end();
+                const auto end=chest_world_types.begin()+static_cast<std::ptrdiff_t>(chest_world_type_count);
+                selected=direct||std::find(chest_world_types.begin(),end,world_type)!=end;
             }else if(direct)selected=can_trigger;
         }
         if(!selected)continue;
@@ -252,9 +255,26 @@ void RefreshOptionalCapabilities(){
         Require(api->FindField(Class(BW,"WorldEntity"),"worldData","Lens.Gameplay.Modules.BigWorld.WorldEntityData",false)!=nullptr,"Chest world data metadata is missing");
         Require(api->FindField(world_data_class,"<worldType>k__BackingField","@enum32",false)!=nullptr,"Chest world type metadata is missing");
         auto direct=chest_direct;auto classified=chest_classified;auto types=chest_world_types;
-        auto values=[&](auto& array,std::string_view prefix){for(std::size_t i=0;i<array.size();++i){std::string why;Require(api->ProfileInteger(std::string(prefix)+std::to_string(i),array[i],why),why);}};
-        values(direct,"pickup.chest.direct.");values(classified,"pickup.chest.classified.");values(types,"pickup.chest.worldType.");
+        auto count=[&](std::string_view key,std::size_t capacity){
+            int value{};std::string why;
+            if(!api->ProfileInteger(key,value,why)){
+                if(api->MatchedProfileId().starts_with("jp-"))Require(false,why);
+                return capacity;
+            }
+            Require(value>0&&static_cast<std::size_t>(value)<=capacity,"Chest classifier count is outside its supported range");
+            return static_cast<std::size_t>(value);
+        };
+        const auto direct_count=count("pickup.chest.direct.count",direct.size());
+        const auto classified_count=count("pickup.chest.classified.count",classified.size());
+        const auto world_type_count=count("pickup.chest.worldType.count",types.size());
+        auto values=[&](auto& array,std::string_view prefix,std::size_t amount){
+            for(std::size_t i=0;i<amount;++i){std::string why;Require(api->ProfileInteger(std::string(prefix)+std::to_string(i),array[i],why),why);}
+        };
+        values(direct,"pickup.chest.direct.",direct_count);
+        values(classified,"pickup.chest.classified.",classified_count);
+        values(types,"pickup.chest.worldType.",world_type_count);
         chest_direct=direct;chest_classified=classified;chest_world_types=types;
+        chest_direct_count=direct_count;chest_classified_count=classified_count;chest_world_type_count=world_type_count;
     });
     validate(3,[&]{M("homeManager");M("inHome");Require(world::Available("pickupRanch"),world::Reason("pickupRanch"));});
     reasons["items"]=optional_errors[0];for(auto key:keys)reasons[std::string(key)]=optional_errors[0];

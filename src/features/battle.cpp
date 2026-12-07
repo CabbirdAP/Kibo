@@ -1,6 +1,7 @@
 #include "kibo/features/battle.hpp"
 #include "kibo/il2cpp.hpp"
 #include "kibo/native_hooks.hpp"
+#include "cabbird/artifact_crypto.hpp"
 #include <nlohmann/json.hpp>
 #include <algorithm>
 #include <array>
@@ -24,7 +25,12 @@ constexpr std::string_view bw = "Lens.Gameplay.Modules.BigWorld";
 constexpr std::array<std::string_view,11> keys{
     "god","multiHit","forceBreak","noSkillCd","infiniteSp","alwaysCrit","stealth","catchNoCd","forceOutBattle","duelWin","monsterPassive"};
 struct FieldSpec { std::string name; std::string type; std::size_t size{}; };
-struct EntryPattern { std::vector<int> bytes;bool requires_info{}; };
+struct EntryPattern {
+    std::string profile_id;
+    std::string source_sha256;
+    std::vector<int> bytes;
+    bool requires_info{};
+};
 struct Profile {
     std::vector<EntryPattern> damage_entries;
     std::unordered_map<std::string,FieldSpec> fields;
@@ -495,7 +501,13 @@ bool ValidateDamageEntry(void* entry,std::string& error) {
     MEMORY_BASIC_INFORMATION memory{};
     if(entry && profile && VirtualQuery(entry,&memory,sizeof(memory))) {
         const auto end=reinterpret_cast<std::uintptr_t>(memory.BaseAddress)+memory.RegionSize;
+        const auto profile_id = Api().MatchedProfileId();
+        const auto profile_sha256 = Api().MatchedProfileSha256();
         for(const auto& pattern:profile->damage_entries) {
+            if (profile_id.starts_with("jp-")) {
+                if (pattern.profile_id != profile_id || !cabbird::ConstantTimeHexEqual(
+                        pattern.source_sha256, profile_sha256)) continue;
+            } else if (!pattern.profile_id.empty()) continue;
             if(reinterpret_cast<std::uintptr_t>(entry)+pattern.bytes.size()>end)continue;
             const auto* actual=static_cast<const unsigned char*>(entry);bool same=true;
             for(std::size_t i=0;i<pattern.bytes.size();++i)if(pattern.bytes[i]>=0&&actual[i]!=pattern.bytes[i]){same=false;break;}
@@ -606,7 +618,12 @@ bool LoadProfile(const std::filesystem::path& path,std::string& error) {
         auto j=Json::parse(input);if(j.at("schemaVersion")!=1)Fail("Unsupported battle profile version");
         auto next=std::make_unique<Profile>();
         for(const auto& entry:j.at("nativeEntries").at("damage")) {
-            EntryPattern pattern;pattern.requires_info=entry.at("requiresMethodInfo");std::istringstream stream(entry.at("pattern").get<std::string>());std::string token;
+            EntryPattern pattern;pattern.requires_info=entry.at("requiresMethodInfo");
+            if (const auto evidence = entry.find("jpEvidence"); evidence != entry.end()) {
+                pattern.profile_id = evidence->value("id", std::string{});
+                pattern.source_sha256 = evidence->value("sourceSha256", std::string{});
+            }
+            std::istringstream stream(entry.at("pattern").get<std::string>());std::string token;
             while(stream>>token){if(token=="??")pattern.bytes.push_back(-1);else{unsigned value{};auto parsed=std::from_chars(token.data(),token.data()+token.size(),value,16);
                 if(token.size()!=2||parsed.ec!=std::errc{}||parsed.ptr!=token.data()+token.size()||value>255)Fail("Invalid damage-entry byte pattern");pattern.bytes.push_back(static_cast<int>(value));}}
             if(pattern.bytes.empty()||pattern.bytes.size()>128)Fail("Invalid damage-entry pattern length");next->damage_entries.push_back(std::move(pattern));
