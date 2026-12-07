@@ -480,6 +480,13 @@ struct RenderBridge::State {
 
     void PollMenu() noexcept {
         if (!enabled.load(std::memory_order_acquire) || destroyed.load(std::memory_order_acquire)) return;
+        // 紧急放行：End 键走物理采样，游戏已经不吃按键时仍然有效。
+        {
+            static bool end_down{};
+            const bool end_now = (GetAsyncKeyState(VK_END) & 0x8000) != 0;
+            if (end_now && !end_down) menu_input::RequestFullReset();
+            end_down = end_now;
+        }
         bool pressed{};
         {
             ExclusiveLock guard(shortcut_lock);
@@ -487,6 +494,18 @@ struct RenderBridge::State {
             const auto frame = hotkeys::ReadShortcutFrame(window.load(std::memory_order_acquire), binding);
             menu_focused.store(frame.active, std::memory_order_relaxed);
             pressed = hotkeys::ShortcutPressed(binding, menu_shortcut, frame, hotkeys::Capturing());
+        }
+        // 除了绑定的菜单键，Insert 也始终可切换（物理采样）：避免热键被改成 PageUp 后
+        // 用户按 Insert 打不开/关不掉菜单，看起来像“游戏无法操控”。
+        {
+            static bool insert_down{};
+            const bool insert_now = (GetAsyncKeyState(VK_INSERT) & 0x8000) != 0;
+            if (insert_now && !insert_down && !hotkeys::Capturing()) {
+                ToggleMenu();
+                insert_down = insert_now;
+                return;
+            }
+            insert_down = insert_now;
         }
         if (pressed) ToggleMenu();
     }
